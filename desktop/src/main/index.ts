@@ -36,6 +36,7 @@ import * as runpod from './runpod'
 import * as wavespeed from './wavespeed'
 import * as vsr from './vsr'
 import * as lora from './lora'
+import * as upscale from './upscale'
 import { isVsr, VSR_MODEL_ID, vsrMode, vsrModel } from '@shared/vsr'
 import { setServerSecrets, sshAuth } from './tools'
 import { explain, Venice } from './venice'
@@ -923,6 +924,39 @@ function handlers() {
   h('lora:items', (_e, id: string, ids: string[], patch) => lora.updateItems(id, ids, patch))
   h('lora:removeItems', (_e, id: string, ids: string[]) => lora.removeItems(id, ids))
   h('lora:open', (_e, id: string) => shell.openPath(lora.folderOf(id)))
+  // увеличение фото набора на RunPod: по 3 одновременно, прогресс — событием lora:progress
+  let upscaleStop = false
+  h('lora:upscale', async (_e, pid: string, ids: string[], mode: upscale.UpscaleMode) => {
+    const key = secrets.get('app:runpod')
+    if (!key) throw new Error('RunPod не настроен: Настройки → RunPod / WaveSpeed')
+    const cfg = { key, endpoint: await upscale.endpointFor(key, mode, loadSettings().runpod_endpoint) }
+    upscaleStop = false
+    const queue = [...ids]
+    let done = 0
+    const errors: string[] = []
+    const send = () => win && !win.isDestroyed() && win.webContents.send('lora:progress', { pid, done, total: ids.length, failed: errors.length })
+    send()
+    const worker = async () => {
+      for (let id = queue.shift(); id && !upscaleStop; id = queue.shift()) {
+        try {
+          const it = lora.get(pid).items.find((i) => i.id === id)
+          if (!it) continue
+          const src = it.upscaled ? join(lora.imagesDir(pid), it.upscaled.orig) : lora.itemPath(pid, it)
+          lora.setUpscaled(pid, id, await upscale.upscaleOne(cfg, src, mode, () => upscaleStop), mode)
+        } catch (e) {
+          errors.push((e as Error).message)
+        }
+        done++
+        send()
+      }
+    }
+    await Promise.all([worker(), worker(), worker()])
+    return { done: done - errors.length, failed: errors.length, error: errors[0], stopped: upscaleStop }
+  })
+  h('lora:upscaleStop', () => {
+    upscaleStop = true
+  })
+  h('lora:revert', (_e, pid: string, id: string) => lora.revertUpscale(pid, id))
   /** байты видео для отбора кадров: в интерфейсе оно открывается как blob — так canvas может читать пиксели */
   h('lora:readVideo', (_e, path: string) => {
     if (!lora.VIDEO_EXT.has(extname(path).toLowerCase())) throw new Error('Это не видео')

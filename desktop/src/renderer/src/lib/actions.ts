@@ -184,7 +184,7 @@ export async function send(text: string, attachments: Attachment[], params?: Rec
       model: m.id, prompt: text, fast, negative: m.negative(fast) ? negative : undefined, strength: o.strength, aspect: o.aspect as any,
       upscale: !isWavespeed(m) && o.upscale, hires: isWavespeed(m) ? !!o.hires : m.kind === 'edit' && (o.hires ?? true),
       detail: !isWavespeed(m) && m.family !== 'zimage' && (o.detail ?? m.kind === 'edit'),
-      maxq: !!m.quality && o.maxq, keep: m.kind === 'edit' ? o.keep !== false : undefined, loras: (o.loras || []).filter((l) => l.name && m.lora),
+      keep: m.kind === 'edit' ? o.keep !== false : undefined, loras: (o.loras || []).filter((l) => l.name && m.lora),
     } }
     params = undefined
   }

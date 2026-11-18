@@ -28,7 +28,7 @@ for _ in range(180):
 else:
     print('ComfyUI не поднялся'); sys.exit(1)
 print('узел загружен:', list(info))
-dev = get('/object_info/SeedVR2LoadDiTModel')['SeedVR2LoadDiTModel']['input']['required']['device'][0]
+dev = ['cuda:0']  # в новом API узлов список устройств в object_info описан иначе — берём первую видеокарту
 print('устройства:', dev)
 wf = {
     '1': {'class_type': 'LoadImage', 'inputs': {'image': 'test.jpg'}},

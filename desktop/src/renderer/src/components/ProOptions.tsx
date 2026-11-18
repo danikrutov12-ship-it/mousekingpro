@@ -1,4 +1,4 @@
-import { Ban, CheckCircle2, Gem, Info, Maximize, Plus, ShieldCheck, Sparkles, X, Zap } from 'lucide-react'
+import { Ban, CheckCircle2, Info, Maximize, Plus, ShieldCheck, Sparkles, X, Zap } from 'lucide-react'
 import { isWavespeed, proModel } from '@shared/runpod'
 import type { Model } from '@shared/types'
 import { saveSettings } from '../lib/actions'
@@ -83,11 +83,6 @@ export function ProOptions({ model, photos }: { model: Model | null; photos: num
         {!ws && m.family !== 'zimage' && (
           <label className={`chip-toggle ${detail ? 'on' : ''}`} title="Второй лёгкий проход фотореалистичной моделью (Z-Image): возвращает поры кожи и фактуру ткани, форму и цвета не меняет. +5–10 с">
             <input type="checkbox" checked={detail} onChange={(e) => upd({ detail: e.target.checked })} /><Sparkles size={13} />Текстура
-          </label>
-        )}
-        {m.quality && (
-          <label className={`chip-toggle ${opts.maxq ? 'on' : ''}`} title="Полная версия модели (bf16, 41 ГБ) вместо сжатой: точнее мелкие детали. Идёт на видеокартах 96 ГБ (RTX PRO 6000) — секунда примерно в 2.5 раза дороже, первый запуск дольше">
-            <input type="checkbox" checked={!!opts.maxq} onChange={(e) => upd({ maxq: e.target.checked })} /><Gem size={13} />Макс. качество
           </label>
         )}
         {!ws && (

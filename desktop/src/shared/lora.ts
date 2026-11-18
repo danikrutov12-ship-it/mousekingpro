@@ -22,6 +22,8 @@ export interface LoraItem {
   hash: string
   /** откуда взято: исходный путь или «видео @ 12.4 с» */
   origin?: string
+  /** фото увеличено: orig — файл исходника (остаётся в папке, можно вернуть) */
+  upscaled?: { orig: string; mode: 'max' | 'fast'; w: number; h: number; at: number }
   added: number
 }
 

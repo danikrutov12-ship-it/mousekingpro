@@ -1,4 +1,4 @@
-import { AlertTriangle, Brain, Check, ChevronLeft, ChevronRight, CheckSquare, Eye, EyeOff, Film, FolderInput, FolderOpen, ImagePlus, Plus, ShieldCheck, Trash2, X } from 'lucide-react'
+import { AlertTriangle, ArrowUpFromLine, Brain, Loader2, RotateCcw, Check, ChevronLeft, ChevronRight, CheckSquare, Eye, EyeOff, Film, FolderInput, FolderOpen, ImagePlus, Plus, ShieldCheck, Trash2, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
 import { ISSUE_TEXT, issuesOf, KINDS, MIN_SIDE, stagesFor, type LoraIssue, type LoraItem, type LoraKind, type LoraProject, type LoraStage, type LoraSummary } from '@shared/lora'
@@ -11,6 +11,11 @@ import { Modal } from './Modal'
 
 const IMG = /\.(png|jpe?g|webp|bmp)$/i
 const VID = /\.(mp4|mov|webm|mkv|m4v)$/i
+const UPSCALE_MODES = [
+  { id: 'max' as const, name: 'Максимум — SeedVR2 7B', note: 'Восстанавливает резкость и мелкие детали (кожа, волосы, ткань), лучший вариант для кадров из видео. Иногда дорисовывает лишнее на почти чистых фото — проверяйте лицо в сравнении «было / стало».', sec: 35, usd: 0.009 },
+  { id: 'fast' as const, name: 'Быстро — 4x-UltraSharp', note: 'Просто увеличивает и подчёркивает резкость, ничего не выдумывает. Подходит для чётких, но мелких фото.', sec: 4, usd: 0.001 },
+]
+const UPSCALER: Record<string, string> = { max: 'SeedVR2', fast: 'UltraSharp' }
 const SOURCE: Record<string, string> = { photo: 'фото', import: 'импорт', video: 'видео', generated: 'сгенерировано' }
 const errText = (e: unknown) => String((e as Error)?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
@@ -128,6 +133,7 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
   const [videos, setVideos] = useState<string[]>([])
   const [busy, setBusy] = useState('')
   const [drag, setDrag] = useState(false)
+  const [upIds, setUpIds] = useState<string[] | null>(null)
   const load = () => api.lora.get(id).then((r) => {
     setP(r.project)
     setDir(r.dir)
@@ -151,6 +157,7 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
   const path = (it: LoraItem) => `${dir}/${it.file}`
   const included = p.items.filter((i) => !i.excluded)
   const problem = p.items.filter((i) => !i.excluded && issues.get(i.id)?.length)
+  const small = p.items.filter((i) => !i.excluded && issues.get(i.id)?.includes('small'))
   const shown = tab === 'all' ? p.items : tab === 'issues' ? problem : p.items.filter((i) => i.stage === tab)
   const addStage: LoraStage = tab === 'all' || tab === 'issues' ? (stages.some((s) => s.id === 'other') ? 'other' : stages[0].id) : tab
 
@@ -249,6 +256,7 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
             const v = await api.lora.pick('videos')
             if (v.length) setVideos(v)
           }}><Film size={15} />Кадры из видео</button>
+          {small.length > 0 && <button className="btn" title="Увеличить фото меньше 768 px на RunPod" onClick={() => setUpIds(ids(small))}><ArrowUpFromLine size={15} />Увеличить мелкие ({small.length})</button>}
           <button className={`btn ${selecting ? 'primary' : ''}`} onClick={() => {
             setSelecting(!selecting)
             setSel([])
@@ -275,6 +283,7 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
                 <img src={fileUrl(path(it))} loading="lazy" draggable={false} />
                 {iss.length > 0 && !it.excluded && <span className="lora-warn" title={iss.map((x) => ISSUE_TEXT[x]).join('\n')}><AlertTriangle size={12} />{iss.length}</span>}
                 {it.excluded && <span className="lora-off"><EyeOff size={12} />исключено</span>}
+                {it.upscaled && <span className="lora-up" title={`Увеличено (${UPSCALER[it.upscaled.mode]}) с ${it.upscaled.w}×${it.upscaled.h}`}><ArrowUpFromLine size={11} /></span>}
                 <span className="lora-meta">{stages.find((s) => s.id === it.stage)?.name} · {SOURCE[it.source]}</span>
                 {selecting && <span className={`g-check ${sel.includes(it.id) ? 'on' : ''}`}>{sel.includes(it.id) && <Check size={14} />}</span>}
               </button>
@@ -297,6 +306,7 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
               <option value="">Перенести в этап…</option>
               {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
+            <button className="btn" onClick={() => setUpIds(sel)}><ArrowUpFromLine size={15} />Увеличить</button>
             <button className="btn" onClick={() => act(api.lora.items(id, sel, { excluded: true }))}><EyeOff size={15} />Исключить</button>
             <button className="btn" onClick={() => act(api.lora.items(id, sel, { excluded: false }))}><Eye size={15} />Вернуть</button>
             <button className="btn ghost danger" onClick={async () => {
@@ -310,13 +320,19 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
         )}
       </AnimatePresence>
 
-      {open && <ItemViewer p={p} dir={dir} id={open} list={shown} issues={issues} stages={stages} onOpen={setOpen} onClose={() => setOpen(null)}
+      {open && <ItemViewer p={p} dir={dir} onRevert={(it) => act(api.lora.revert(id, it))} id={open} list={shown} issues={issues} stages={stages} onOpen={setOpen} onClose={() => setOpen(null)}
         onChange={(ids_, patch) => act(api.lora.items(id, ids_, patch))}
         onRemove={async (it) => {
           const i = shown.findIndex((x) => x.id === it)
           await act(api.lora.removeItems(id, [it]))
           setOpen(shown[i + 1]?.id || shown[i - 1]?.id || null)
         }} />}
+      {upIds && <UpscaleDialog pid={id} ids={upIds} onClose={() => {
+        setUpIds(null)
+        setSel([])
+        load()
+        onChanged()
+      }} />}
       {videos.length > 0 && <LoraFrames projectId={id} videos={videos} stages={stages} stage={addStage} onDone={() => {
         setVideos([])
         load()
@@ -326,13 +342,15 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
   )
 }
 
-function ItemViewer({ p, dir, id, list, issues, stages, onOpen, onClose, onChange, onRemove }: {
+function ItemViewer({ p, dir, id, list, issues, stages, onOpen, onClose, onChange, onRemove, onRevert }: {
+  onRevert(id: string): void
   p: LoraProject; dir: string; id: string; list: LoraItem[]; issues: Map<string, LoraIssue[]>; stages: ReturnType<typeof stagesFor>
   onOpen(id: string): void; onClose(): void; onChange(ids: string[], patch: Partial<LoraItem>): void; onRemove(id: string): void
 }) {
   const it = p.items.find((x) => x.id === id)
   const i = list.findIndex((x) => x.id === id)
   const [caption, setCaption] = useState(it?.caption || '')
+  const [showOrig, setShowOrig] = useState(false)
   useEffect(() => setCaption(it?.caption || ''), [id])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -349,7 +367,8 @@ function ItemViewer({ p, dir, id, list, issues, stages, onOpen, onClose, onChang
     <Modal open onClose={onClose} width={1100} title={`${i + 1} из ${list.length}`}>
       <div className="lora-viewer">
         <div className="lora-viewer-img">
-          <img src={fileUrl(`${dir}/${it.file}`)} />
+          <img src={fileUrl(`${dir}/${showOrig && it.upscaled ? it.upscaled.orig : it.file}`)} />
+          {it.upscaled && <span className="lora-ba">{showOrig ? `Было: ${it.upscaled.w}×${it.upscaled.h}` : `Стало: ${it.w}×${it.h}`}</span>}
           {list[i - 1] && <button className="lora-nav l" onClick={() => onOpen(list[i - 1].id)}><ChevronLeft size={22} /></button>}
           {list[i + 1] && <button className="lora-nav r" onClick={() => onOpen(list[i + 1].id)}><ChevronRight size={22} /></button>}
         </div>
@@ -360,6 +379,17 @@ function ItemViewer({ p, dir, id, list, issues, stages, onOpen, onClose, onChang
             <span>{SOURCE[it.source]}</span>
           </div>
           {it.origin && <div className="sub" style={{ wordBreak: 'break-all' }}>{it.origin}</div>}
+          {it.upscaled && (
+            <div className="lora-upbox">
+              <b><ArrowUpFromLine size={13} />Увеличено ({UPSCALER[it.upscaled.mode]}) с {it.upscaled.w}×{it.upscaled.h}</b>
+              <div className="row">
+                <button className="btn" onMouseDown={() => setShowOrig(true)} onMouseUp={() => setShowOrig(false)} onMouseLeave={() => setShowOrig(false)}>
+                  <Eye size={14} />Держите — исходник</button>
+                <button className="btn ghost" onClick={() => onRevert(it.id)}><RotateCcw size={14} />Вернуть исходник</button>
+              </div>
+              <span className="sub">Сравните лицо: если черты изменились, верните исходник или попробуйте «Быстро».</span>
+            </div>
+          )}
           {iss.map((x) => <div key={x} className="opt-warn">{ISSUE_TEXT[x]}</div>)}
           <div className="field"><label>Этап</label>
             <select className="input" value={it.stage} onChange={(e) => onChange([it.id], { stage: e.target.value as LoraStage })}>
@@ -373,6 +403,54 @@ function ItemViewer({ p, dir, id, list, issues, stages, onOpen, onClose, onChang
             <button className="btn ghost danger" onClick={() => onRemove(it.id)}><Trash2 size={15} />Удалить</button>
           </div>
         </div>
+      </div>
+    </Modal>
+  )
+}
+
+function UpscaleDialog({ pid, ids, onClose }: { pid: string; ids: string[]; onClose(): void }) {
+  const [mode, setMode] = useState<'max' | 'fast'>('max')
+  const [prog, setProg] = useState<{ done: number; total: number; failed: number } | null>(null)
+  const [result, setResult] = useState<string>('')
+  useEffect(() => api.lora.onProgress((p) => p.pid === pid && setProg(p)), [pid])
+  const m = UPSCALE_MODES.find((x) => x.id === mode)!
+  const running = !!prog && !result
+  const minutes = Math.max(1, Math.round((ids.length * m.sec) / 3 / 60 + (mode === 'max' ? 2 : 1)))
+  return (
+    <Modal open onClose={() => (running ? api.lora.upscaleStop() : onClose())} width={640} icon={<ArrowUpFromLine size={18} />}
+      title={`Увеличить фото: ${ids.length}`}
+      footer={result ? <button className="btn primary" onClick={onClose}><Check size={14} />Готово</button> : running ? (
+        <button className="btn" onClick={() => api.lora.upscaleStop()}><X size={14} />Остановить</button>
+      ) : <>
+        <button className="btn ghost" onClick={onClose}>Отмена</button>
+        <button className="btn primary" onClick={async () => {
+          setProg({ done: 0, total: ids.length, failed: 0 })
+          try {
+            const r = await api.lora.upscale(pid, ids, mode)
+            setResult(r.stopped ? `Остановлено. Увеличено: ${r.done}.` : `Увеличено: ${r.done}${r.failed ? `, не получилось: ${r.failed} — ${r.error}` : ''}.`)
+          } catch (e) {
+            setResult(errText(e))
+          }
+        }}><ArrowUpFromLine size={14} />Увеличить</button>
+      </>}>
+      <div className="lora-form">
+        {!prog && UPSCALE_MODES.map((x) => (
+          <button key={x.id} className={`lora-kind ${mode === x.id ? 'on' : ''}`} onClick={() => setMode(x.id)}><b>{x.name}</b><span>{x.note}</span></button>
+        ))}
+        {!prog && (
+          <div className="opt-hint">
+            Короткая сторона станет 1344 px. Исходники остаются — в просмотре фото их можно сравнить и вернуть.
+            Примерно {minutes} мин и ${(ids.length * m.usd).toFixed(2)} на RunPod{mode === 'max' ? ' (включая запуск видеокарты)' : ''}.
+          </div>
+        )}
+        {prog && (
+          <div className="lora-scan" style={{ padding: '24px 0' }}>
+            {!result && <Loader2 size={22} className="spin" />}
+            <div>{result || `Увеличиваю на RunPod… ${prog.done} из ${prog.total}${prog.failed ? ` (ошибок: ${prog.failed})` : ''}`}</div>
+            <div className="lora-bar"><span style={{ width: `${(prog.done / prog.total) * 100}%` }} /></div>
+            {!result && prog.done === 0 && <span className="sub">Первое фото дольше: RunPod включает видеокарту и загружает модель.</span>}
+          </div>
+        )}
       </div>
     </Modal>
   )

@@ -91,7 +91,7 @@ export function buildWorkflow(p: ProParams, images: string[]): Graph {
       const fast = !!p.fast
       const clip = add('CLIPLoader', { clip_name: 'qwen_2.5_vl_7b_fp8_scaled.safetensors', type: 'qwen_image', device: 'default' })
       const vae = add('VAELoader', { vae_name: 'qwen_image_vae.safetensors' })
-      let model = add('UNETLoader', { unet_name: p.maxq ? 'qwen_image_edit_2511_bf16.safetensors' : m.file, weight_dtype: 'default' })
+      let model = add('UNETLoader', { unet_name: m.file, weight_dtype: 'default' })
       model = add('ModelSamplingAuraFlow', { model, shift: 3.1 })
       model = add('CFGNorm', { model, strength: 1 })
       if (fast) model = add('LoraLoaderModelOnly', { model, lora_name: 'Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors', strength_model: 1 });

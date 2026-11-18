@@ -14,7 +14,7 @@ export interface Settings {
   /** «Убрать текст с видео»: выбранный алгоритм VSR */
   vsr_mode?: string
   /** последние настройки «Картинки Pro» */
-  pro_opts?: { keep?: boolean; hires?: boolean; detail?: boolean; maxq?: boolean; fast?: boolean; strength?: number; upscale?: boolean; aspect?: string; loras?: { name: string; weight: number }[] }
+  pro_opts?: { keep?: boolean; hires?: boolean; detail?: boolean; fast?: boolean; strength?: number; upscale?: boolean; aspect?: string; loras?: { name: string; weight: number }[] }
   temperature: number
   max_steps: number
   tool_mode: 'auto' | 'native' | 'text'
@@ -409,6 +409,11 @@ export interface Api {
     removeItems(id: string, ids: string[]): Promise<import('./lora').LoraProject>
     open(id: string): Promise<string>
     readVideo(path: string): Promise<Uint8Array>
+    /** увеличить фото на RunPod: max — SeedVR2 7B, fast — 4x-UltraSharp */
+    upscale(id: string, ids: string[], mode: 'max' | 'fast'): Promise<{ done: number; failed: number; error?: string; stopped: boolean }>
+    upscaleStop(): Promise<void>
+    revert(id: string, itemId: string): Promise<import('./lora').LoraProject>
+    onProgress(cb: (p: { pid: string; done: number; total: number; failed: number }) => void): () => void
   }
   gallery: {
     list(): Promise<GalleryItem[]>

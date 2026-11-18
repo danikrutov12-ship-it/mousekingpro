@@ -186,9 +186,41 @@ export function updateItems(pid: string, ids: string[], patch: Partial<Pick<Lora
 
 export function removeItems(pid: string, ids: string[]) {
   const p = get(pid)
-  for (const it of p.items.filter((i) => ids.includes(i.id))) rmSync(itemPath(pid, it), { force: true })
+  for (const it of p.items.filter((i) => ids.includes(i.id))) {
+    rmSync(itemPath(pid, it), { force: true })
+    if (it.upscaled) rmSync(join(imagesDir(pid), it.upscaled.orig), { force: true })
+  }
   p.items = p.items.filter((i) => !ids.includes(i.id))
   return save(p)
 }
 
 export const folderOf = (pid: string) => dirOf(pid)
+
+/** Заменить фото увеличенной версией; исходник остаётся в папке (upscaled.orig), его можно вернуть. */
+export function setUpscaled(pid: string, itemId: string, png: Buffer, mode: 'max' | 'fast') {
+  const p = get(pid)
+  const it = p.items.find((i) => i.id === itemId)
+  if (!it) throw new Error('Фото не найдено')
+  const img = nativeImage.createFromBuffer(png)
+  if (img.isEmpty()) throw new Error('RunPod вернул повреждённую картинку')
+  const orig = it.upscaled?.orig || it.file
+  if (it.upscaled) rmSync(itemPath(pid, it), { force: true })
+  const file = `${orig.replace(/\.[^.]+$/, '')}-up${mode === 'max' ? 'x' : 'f'}.png`
+  writeFileSync(join(imagesDir(pid), file), png)
+  const before = { w: it.upscaled?.w ?? it.w, h: it.upscaled?.h ?? it.h }
+  Object.assign(it, analyze(img), { file, upscaled: { orig, mode, ...before, at: Date.now() } })
+  return save(p)
+}
+
+/** Вернуть исходник вместо увеличенной версии. */
+export function revertUpscale(pid: string, itemId: string) {
+  const p = get(pid)
+  const it = p.items.find((i) => i.id === itemId)
+  if (!it?.upscaled) return p
+  rmSync(itemPath(pid, it), { force: true })
+  const file = it.upscaled.orig
+  const img = nativeImage.createFromPath(join(imagesDir(pid), file))
+  delete it.upscaled
+  Object.assign(it, { file }, img.isEmpty() ? {} : analyze(img))
+  return save(p)
+}

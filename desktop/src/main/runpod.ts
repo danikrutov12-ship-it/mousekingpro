@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { nativeImage } from 'electron'
-import { HQ_ENDPOINT_NAME, proModel, type ProModel, type ProParams } from '@shared/runpod'
+import { proModel, type ProModel, type ProParams } from '@shared/runpod'
 import type { RunpodSpendInfo } from '@shared/types'
 import { keepOriginal } from './blend'
 import { buildWorkflow } from './workflows'
@@ -164,11 +164,6 @@ export async function generate(
   status: (s: string) => void, stopped: () => boolean,
 ): Promise<ProResult> {
   const m: ProModel = proModel(p.model)
-  if (p.maxq && m.quality) {
-    const hq = await endpointByName(cfg.key, HQ_ENDPOINT_NAME).catch(() => null)
-    if (!hq) throw new Error(`Для «Макс. качества» нужен эндпоинт RunPod с именем ${HQ_ENDPOINT_NAME} (видеокарты 48 ГБ+)`)
-    cfg = { ...cfg, endpoint: hq }
-  }
   if (m.kind === 'edit' && !photos.length) throw new Error(`${m.name} правит фото — прикрепите хотя бы одно`)
   const names = photos.slice(0, m.maxRefs).map((_, i) => `ref_${i + 1}.jpg`)
   const workflow = buildWorkflow(p, names)

@@ -36,6 +36,7 @@ import * as runpod from './runpod'
 import * as wavespeed from './wavespeed'
 import * as vsr from './vsr'
 import * as lora from './lora'
+import * as train from './train'
 import * as upscale from './upscale'
 import { isVsr, VSR_MODEL_ID, vsrMode, vsrModel } from '@shared/vsr'
 import { captionInstruction, cleanCaption } from '@shared/lora'
@@ -575,6 +576,29 @@ async function runOp(op: MediaOp, settings: Settings, chat: Chat, root: string, 
   }
 }
 
+// ================================================================ обучение LoRA
+
+function trainKeys(): train.TrainKeys {
+  const key = secrets.get('app:runpod')
+  if (!key) throw new Error('RunPod не настроен: Настройки → RunPod / WaveSpeed')
+  const s3raw = secrets.get('app:runpod-s3')
+  return { key, s3: s3raw ? JSON.parse(s3raw) : null, endpoint: loadSettings().runpod_endpoint }
+}
+
+/** Следить за обучением в фоне; интерфейс узнаёт об изменениях событием lora:train. */
+function watchTraining(pid: string, tid: string) {
+  const notify = () => win && !win.isDestroyed() && win.webContents.send('lora:train', { pid, tid })
+  train.watch(trainKeys(), pid, tid, notify).catch((e) => console.error('lora train watch', e))
+}
+
+/** После запуска программы — продолжить слежение за незаконченными обучениями. */
+function resumeTrainings() {
+  if (!secrets.get('app:runpod')) return
+  for (const s of lora.list()) {
+    for (const t of lora.get(s.id).trainings || []) if (t.status === 'starting' || t.status === 'running') watchTraining(s.id, t.id)
+  }
+}
+
 // ================================================================ IPC
 
 function handlers() {
@@ -994,6 +1018,19 @@ function handlers() {
   h('lora:captionStop', () => {
     captionStop = true
   })
+  // обучение на RunPod (main/train.ts)
+  h('lora:quote', (_e, base, preset, cloud, images: number) => train.quote(trainKeys().key, base, preset, cloud, images))
+  h('lora:train', async (_e, pid: string, opts: train.StartOpts) => {
+    const keys = trainKeys()
+    const t = await train.start(keys, pid, opts, (text) => win && !win.isDestroyed() && win.webContents.send('lora:train', { pid, text }))
+    watchTraining(pid, t.id)
+    return t
+  })
+  h('lora:trainStop', (_e, pid: string, tid: string) => train.stop(trainKeys(), pid, tid))
+  h('lora:trainChoose', (_e, pid: string, tid: string, step: number) => train.choose(trainKeys(), pid, tid, step))
+  h('lora:trainRemove', (_e, pid: string, tid: string) => train.removeRun(trainKeys(), pid, tid))
+  h('lora:trainDir', (_e, pid: string, tid: string) => lora.trainingDir(pid, tid))
+  h('lora:trainOpen', (_e, pid: string, tid: string) => shell.openPath(lora.trainingDir(pid, tid)))
   /** байты видео для отбора кадров: в интерфейсе оно открывается как blob — так canvas может читать пиксели */
   h('lora:readVideo', (_e, path: string) => {
     if (!lora.VIDEO_EXT.has(extname(path).toLowerCase())) throw new Error('Это не видео')
@@ -1539,6 +1576,7 @@ app.whenReady().then(() => {
   if (secrets.get('app:telegram')) startTelegram()
   if (!process.env.VA_SHOT || process.env.VA_FIREFOX) firefox.start(() => win && !win.isDestroyed() && win.webContents.send('firefox:changed', firefox.status()))
   scheduler.start(() => loadSettings().schedules || [], runSchedule)
+  if (!process.env.VA_SHOT) resumeTrainings()
   mcp.setMcpListener(() => win?.webContents.send('settings:changed', loadSettings()))
   // переход со старого названия: обновить пункт меню и автозапуск под именем Mouse King Pro
   const data = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share')

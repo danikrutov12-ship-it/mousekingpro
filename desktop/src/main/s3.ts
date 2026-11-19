@@ -106,3 +106,35 @@ export const remove = (cfg: S3Cfg, key: string) => req(cfg, 'DELETE', key).then(
 
 /** Ключ подходит, если файл читается. */
 export const probe = (cfg: S3Cfg, key: string) => req(cfg, 'GET', key, { timeout: 30_000 }).then((r) => r.arrayBuffer()).then(() => {})
+
+/** Подписанная ссылка (SigV4 в адресе): по ней под RunPod скачивает или загружает один файл без ключа S3.
+ *  Живёт до 7 суток, по ссылке на загрузку (PUT) можно писать несколько раз. */
+export function presign(cfg: S3Cfg, method: 'GET' | 'PUT', key: string, seconds = 7 * 24 * 3600): string {
+  const url = new URL(cfg.endpoint)
+  const path = '/' + [cfg.bucket, ...key.split('/')].map(enc).join('/')
+  const now = new Date().toISOString().replace(/[-:]|\.\d{3}/g, '')
+  const day = now.slice(0, 8)
+  const scope = `${day}/${cfg.region}/s3/aws4_request`
+  const params: Record<string, string> = {
+    'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': `${cfg.access}/${scope}`, 'X-Amz-Date': now,
+    'X-Amz-Expires': String(Math.min(seconds, 604800)), 'X-Amz-SignedHeaders': 'host',
+  }
+  const q = Object.keys(params).sort().map((k) => `${enc(k)}=${enc(params[k])}`).join('&')
+  const canon = [method, path, q, `host:${url.host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n')
+  const toSign = ['AWS4-HMAC-SHA256', now, scope, sha(canon)].join('\n')
+  const kSign = hmac(hmac(hmac(hmac('AWS4' + cfg.secret, day), cfg.region), 's3'), 'aws4_request')
+  return `${cfg.endpoint}${path}?${q}&X-Amz-Signature=${createHmac('sha256', kSign).update(toSign).digest('hex')}`
+}
+
+/** Загрузить небольшой буфер (задание, подписи). */
+export const putBuffer = (cfg: S3Cfg, key: string, body: Uint8Array) => req(cfg, 'PUT', key, { body }).then(() => {})
+
+/** Прочитать небольшой файл целиком (null — нет такого). */
+export async function getText(cfg: S3Cfg, key: string): Promise<string | null> {
+  try {
+    return await (await req(cfg, 'GET', key, { timeout: 60_000 })).text()
+  } catch (e) {
+    if (/ 404|NoSuchKey/.test((e as Error).message)) return null
+    throw e
+  }
+}

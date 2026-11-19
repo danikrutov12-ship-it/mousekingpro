@@ -1095,3 +1095,19 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .lora-upbox { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; background: var(--accent-soft); }
 .lora-upbox b { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
 .lora-upbox .row { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.lora-kinds.three { grid-template-columns: repeat(3, 1fr); }
+.lora-quote { display: block; margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--text); }
+.lora-quote .danger { color: var(--danger, #d9534f); }
+.lora-runs { display: flex; flex-direction: column; gap: 10px; margin: 0 0 14px; }
+.lora-runs h4 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; }
+.lora-run { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel, transparent); }
+.lora-run > .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lora-tag.bad { color: #fff; background: var(--danger, #c0392b); }
+.lora-tag svg { margin-right: 3px; }
+.lora-samples { display: flex; flex-direction: column; gap: 6px; max-height: 420px; overflow: auto; }
+.lora-srow { display: flex; align-items: center; gap: 6px; }
+.lora-srow .sub { width: 64px; flex: none; }
+.lora-srow img { height: 120px; border-radius: 6px; cursor: zoom-in; object-fit: cover; }
+.lora-upbox code { padding: 3px 8px; border-radius: 6px; background: rgba(0,0,0,.25); font-size: 12px; }
+.lora-scroll { max-height: calc(86vh - 150px); overflow-y: auto; padding-right: 4px; }

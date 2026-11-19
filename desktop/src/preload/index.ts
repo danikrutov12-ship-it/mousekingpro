@@ -87,6 +87,13 @@ const api: Api = {
     items: call('lora:items'), removeItems: call('lora:removeItems'), open: call('lora:open'), readVideo: call('lora:readVideo'),
     upscale: call('lora:upscale'), upscaleStop: call('lora:upscaleStop'), revert: call('lora:revert'),
     caption: call('lora:caption'), captionStop: call('lora:captionStop'),
+    quote: call('lora:quote'), train: call('lora:train'), trainStop: call('lora:trainStop'), trainChoose: call('lora:trainChoose'),
+    trainRemove: call('lora:trainRemove'), trainDir: call('lora:trainDir'), trainOpen: call('lora:trainOpen'),
+    onTrain: (cb: (p: { pid: string; tid?: string; text?: string }) => void) => {
+      const fn = (_: unknown, p: { pid: string; tid?: string; text?: string }) => cb(p)
+      ipcRenderer.on('lora:train', fn)
+      return () => ipcRenderer.removeListener('lora:train', fn)
+    },
     onProgress: (cb: (p: { pid: string; op: 'upscale' | 'caption'; done: number; total: number; failed: number }) => void) => {
       const fn = (_: unknown, p: { pid: string; op: 'upscale' | 'caption'; done: number; total: number; failed: number }) => cb(p)
       ipcRenderer.on('lora:progress', fn)

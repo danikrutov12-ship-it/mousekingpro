@@ -416,6 +416,16 @@ export interface Api {
     /** подписи для обучения моделью Venice со зрением */
     caption(id: string, ids: string[]): Promise<{ done: number; failed: number; error?: string; stopped: boolean; cost: number; model: string }>
     captionStop(): Promise<void>
+    /** обучение на RunPod */
+    quote(base: import('./lora').LoraBase, preset: import('./lora').TrainPreset, cloud: import('./lora').TrainCloud, images: number):
+      Promise<{ gpu: string; price: number; steps: number; minutes: number; usd: number; capMinutes: number; balance: number | null; alternatives: number }>
+    train(id: string, opts: { base: import('./lora').LoraBase; preset: import('./lora').TrainPreset; cloud: import('./lora').TrainCloud; debugSteps?: number }): Promise<import('./lora').LoraTraining>
+    trainStop(id: string, tid: string): Promise<void>
+    trainChoose(id: string, tid: string, step: number): Promise<import('./lora').LoraTraining | null>
+    trainRemove(id: string, tid: string): Promise<import('./lora').LoraProject>
+    trainDir(id: string, tid: string): Promise<string>
+    trainOpen(id: string, tid: string): Promise<string>
+    onTrain(cb: (p: { pid: string; tid?: string; text?: string }) => void): () => void
     onProgress(cb: (p: { pid: string; op: 'upscale' | 'caption'; done: number; total: number; failed: number }) => void): () => void
   }
   gallery: {

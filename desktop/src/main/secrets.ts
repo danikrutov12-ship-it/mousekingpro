@@ -8,7 +8,7 @@ import { APP_DIR } from './config'
 const FILE = join(APP_DIR, 'secrets.json')
 let cache: Record<string, string> | null = null
 
-const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$|^(server|app):[a-z0-9_]+$/
+const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$|^(server|app):[a-z0-9_-]+$/
 
 function load(): Record<string, string> {
   if (cache) return cache

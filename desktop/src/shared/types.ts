@@ -413,7 +413,10 @@ export interface Api {
     upscale(id: string, ids: string[], mode: 'max' | 'fast'): Promise<{ done: number; failed: number; error?: string; stopped: boolean }>
     upscaleStop(): Promise<void>
     revert(id: string, itemId: string): Promise<import('./lora').LoraProject>
-    onProgress(cb: (p: { pid: string; done: number; total: number; failed: number }) => void): () => void
+    /** подписи для обучения моделью Venice со зрением */
+    caption(id: string, ids: string[]): Promise<{ done: number; failed: number; error?: string; stopped: boolean; cost: number; model: string }>
+    captionStop(): Promise<void>
+    onProgress(cb: (p: { pid: string; op: 'upscale' | 'caption'; done: number; total: number; failed: number }) => void): () => void
   }
   gallery: {
     list(): Promise<GalleryItem[]>

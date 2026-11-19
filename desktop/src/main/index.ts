@@ -38,6 +38,7 @@ import * as vsr from './vsr'
 import * as lora from './lora'
 import * as upscale from './upscale'
 import { isVsr, VSR_MODEL_ID, vsrMode, vsrModel } from '@shared/vsr'
+import { captionInstruction, cleanCaption } from '@shared/lora'
 import { setServerSecrets, sshAuth } from './tools'
 import { explain, Venice } from './venice'
 
@@ -934,7 +935,7 @@ function handlers() {
     const queue = [...ids]
     let done = 0
     const errors: string[] = []
-    const send = () => win && !win.isDestroyed() && win.webContents.send('lora:progress', { pid, done, total: ids.length, failed: errors.length })
+    const send = () => win && !win.isDestroyed() && win.webContents.send('lora:progress', { pid, op: 'upscale', done, total: ids.length, failed: errors.length })
     send()
     const worker = async () => {
       for (let id = queue.shift(); id && !upscaleStop; id = queue.shift()) {
@@ -957,6 +958,42 @@ function handlers() {
     upscaleStop = true
   })
   h('lora:revert', (_e, pid: string, id: string) => lora.revertUpscale(pid, id))
+  // подписи для обучения: модель Venice со зрением, по 3 фото одновременно
+  let captionStop = false
+  h('lora:caption', async (_e, pid: string, ids: string[]) => {
+    const api = venice()
+    const model = await visionModel()
+    captionStop = false
+    const queue = [...ids]
+    let done = 0
+    let cost = 0
+    const errors: string[] = []
+    const send = () => win && !win.isDestroyed() && win.webContents.send('lora:progress', { pid, op: 'caption', done, total: ids.length, failed: errors.length })
+    send()
+    const worker = async () => {
+      for (let id = queue.shift(); id && !captionStop; id = queue.shift()) {
+        try {
+          const p = lora.get(pid)
+          const it = p.items.find((i) => i.id === id)
+          if (!it) continue
+          const r = await images.describe(api, lora.itemPath(pid, it), captionInstruction(p, it.stage), model)
+          cost += r.cost
+          const caption = cleanCaption(r.text, lora.get(pid).trigger)
+          if (caption.length < 15) throw new Error('модель вернула пустую подпись')
+          lora.updateItems(pid, [id], { caption })
+        } catch (e) {
+          errors.push((e as Error).message)
+        }
+        done++
+        send()
+      }
+    }
+    await Promise.all([worker(), worker(), worker()])
+    return { done: done - errors.length, failed: errors.length, error: errors[0], stopped: captionStop, cost, model }
+  })
+  h('lora:captionStop', () => {
+    captionStop = true
+  })
   /** байты видео для отбора кадров: в интерфейсе оно открывается как blob — так canvas может читать пиксели */
   h('lora:readVideo', (_e, path: string) => {
     if (!lora.VIDEO_EXT.has(extname(path).toLowerCase())) throw new Error('Это не видео')

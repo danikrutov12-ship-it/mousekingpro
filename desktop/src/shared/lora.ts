@@ -117,3 +117,38 @@ export function stageFromPath(rel: string): LoraStage {
   if (/variety|разн|location|локац|outdoor|улиц/.test(p)) return 'variety'
   return 'other'
 }
+
+// ---------------------------------------------------------------- подписи
+
+const STAGE_FOCUS: Record<LoraStage, string> = {
+  face: 'This is a close-up. Mention the framing (close-up portrait, three-quarter view, profile), head angle, gaze direction and facial expression.',
+  body: 'Mention the framing (waist-up, full body, sitting), the pose and what the hands are doing.',
+  details: 'This photo shows a distinctive detail of the subject (tattoo, mole, makeup, hairstyle, nails). Name the detail and where it is on the body briefly, e.g. "close-up of TRIGGER\'s left forearm with a small line tattoo".',
+  variety: 'Pay extra attention to the location, time of day and lighting.',
+  other: 'Mention the framing and the pose.',
+}
+
+/** Задание модели со зрением: подпись для обучения LoRA на английском (так их понимают все базовые модели). */
+export function captionInstruction(p: Pick<LoraProject, 'kind' | 'trigger' | 'notes'>, stage: LoraStage): string {
+  const t = p.trigger
+  const notes = p.notes.trim() ? `\nOwner notes about the subject (context only, do not copy):\n${p.notes.trim().slice(0, 1500)}\n` : ''
+  const head = 'Write one training caption for this image for LoRA fine-tuning of an image model. Plain English, one paragraph, 25-60 words, no lists, no quotes, no preamble.\n'
+  if (p.kind === 'character') {
+    return head + `The person in the photo is "${t}". Start the caption with "${t}, a woman" or "${t}, a man" (pick what fits; use girl/boy only for clearly young adults styled that way).
+Do NOT describe permanent identity traits — face shape, eye colour, nose, lips, skin tone, body build, natural hair colour: the LoRA must learn those from the trigger word.
+DO describe everything that changes between photos: clothing and accessories, hairstyle (only the style, e.g. ponytail, loose, wet), expression, pose, framing and camera angle, background and location, lighting, photo type (selfie, studio shot, phone photo, film still).
+${STAGE_FOCUS[stage].replace('TRIGGER', t)}
+Describe what is visible factually and neutrally.${notes}`
+  }
+  const what = p.kind === 'style' ? `the visual style "${t}". Start with "${t} style,". Describe the subject and composition of the image, but NOT the style itself (colours, texture, rendering) — the LoRA must learn the style from the trigger word.`
+    : p.kind === 'scene' ? `the place "${t}". Start with "${t},". Describe the camera position, time of day, lighting, weather and any people or temporary objects, but NOT the permanent features of the place.`
+      : `the object "${t}". Start with "${t},". Describe how and where it is shown: angle, background, surface, lighting, who holds or wears it — but NOT the object's own shape, colours and details.`
+  return head + `This image is a training example for ${what}${notes}`
+}
+
+/** Привести ответ модели к одной строке и гарантировать триггер в начале. */
+export function cleanCaption(text: string, trigger: string): string {
+  let s = text.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^\s*(caption|подпись)\s*:\s*/i, '').replace(/\s+/g, ' ').trim().replace(/^["'«]+|["'»]+$/g, '').trim()
+  if (trigger && !s.toLowerCase().includes(trigger.toLowerCase())) s = `${trigger}, ${s}`
+  return s
+}

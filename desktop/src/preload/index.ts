@@ -86,8 +86,9 @@ const api: Api = {
     pick: call('lora:pick'), addFiles: call('lora:addFiles'), addData: call('lora:addData'), importFolder: call('lora:importFolder'),
     items: call('lora:items'), removeItems: call('lora:removeItems'), open: call('lora:open'), readVideo: call('lora:readVideo'),
     upscale: call('lora:upscale'), upscaleStop: call('lora:upscaleStop'), revert: call('lora:revert'),
-    onProgress: (cb: (p: { pid: string; done: number; total: number; failed: number }) => void) => {
-      const fn = (_: unknown, p: { pid: string; done: number; total: number; failed: number }) => cb(p)
+    caption: call('lora:caption'), captionStop: call('lora:captionStop'),
+    onProgress: (cb: (p: { pid: string; op: 'upscale' | 'caption'; done: number; total: number; failed: number }) => void) => {
+      const fn = (_: unknown, p: { pid: string; op: 'upscale' | 'caption'; done: number; total: number; failed: number }) => cb(p)
       ipcRenderer.on('lora:progress', fn)
       return () => ipcRenderer.removeListener('lora:progress', fn)
     },

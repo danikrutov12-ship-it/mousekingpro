@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowUpFromLine, Brain, Loader2, RotateCcw, Check, ChevronLeft, ChevronRight, CheckSquare, Eye, EyeOff, Film, FolderInput, FolderOpen, ImagePlus, Plus, ShieldCheck, Trash2, X } from 'lucide-react'
+import { AlertTriangle, ArrowUpFromLine, Brain, Loader2, RotateCcw, Check, ChevronLeft, ChevronRight, CheckSquare, Eye, EyeOff, Film, FolderInput, FolderOpen, ImagePlus, MessageSquareText, Plus, ShieldCheck, Trash2, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
 import { ISSUE_TEXT, issuesOf, KINDS, MIN_SIDE, stagesFor, type LoraIssue, type LoraItem, type LoraKind, type LoraProject, type LoraStage, type LoraSummary } from '@shared/lora'
@@ -126,7 +126,7 @@ function NewProject({ onClose, onCreated }: { onClose(): void; onCreated(p: Lora
 function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): void; onDeleted(): void }) {
   const [p, setP] = useState<LoraProject | null>(null)
   const [dir, setDir] = useState('')
-  const [tab, setTab] = useState<LoraStage | 'all' | 'issues'>('all')
+  const [tab, setTab] = useState<LoraStage | 'all' | 'issues' | 'nocap'>('all')
   const [selecting, setSelecting] = useState(false)
   const [sel, setSel] = useState<string[]>([])
   const [open, setOpen] = useState<string | null>(null)
@@ -134,6 +134,7 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
   const [busy, setBusy] = useState('')
   const [drag, setDrag] = useState(false)
   const [upIds, setUpIds] = useState<string[] | null>(null)
+  const [capIds, setCapIds] = useState<string[] | null>(null)
   const load = () => api.lora.get(id).then((r) => {
     setP(r.project)
     setDir(r.dir)
@@ -158,8 +159,9 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
   const included = p.items.filter((i) => !i.excluded)
   const problem = p.items.filter((i) => !i.excluded && issues.get(i.id)?.length)
   const small = p.items.filter((i) => !i.excluded && issues.get(i.id)?.includes('small'))
-  const shown = tab === 'all' ? p.items : tab === 'issues' ? problem : p.items.filter((i) => i.stage === tab)
-  const addStage: LoraStage = tab === 'all' || tab === 'issues' ? (stages.some((s) => s.id === 'other') ? 'other' : stages[0].id) : tab
+  const nocap = included.filter((i) => !i.caption.trim())
+  const shown = tab === 'all' ? p.items : tab === 'issues' ? problem : tab === 'nocap' ? nocap : p.items.filter((i) => i.stage === tab)
+  const addStage: LoraStage = tab === 'all' || tab === 'issues' || tab === 'nocap' ? (stages.some((s) => s.id === 'other') ? 'other' : stages[0].id) : tab
 
   const run = async (label: string, fn: () => Promise<void>) => {
     setBusy(label)
@@ -241,6 +243,7 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
             return (s.target > 0 || n > 0) && <button key={s.id} className={`filter ${tab === s.id ? 'on' : ''}`} onClick={() => setTab(s.id)}>{s.name} {n}</button>
           })}
           {problem.length > 0 && <button className={`filter warn ${tab === 'issues' ? 'on' : ''}`} onClick={() => setTab('issues')}><AlertTriangle size={12} />С проблемами {problem.length}</button>}
+          {included.length > 0 && nocap.length > 0 && <button className={`filter ${tab === 'nocap' ? 'on' : ''}`} onClick={() => setTab('nocap')}>Без подписи {nocap.length}</button>}
         </div>
         <div className="lora-actions">
           <button className="btn" onClick={async () => addPaths(await api.lora.pick('images'))}><ImagePlus size={15} />Фото</button>
@@ -257,6 +260,8 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
             if (v.length) setVideos(v)
           }}><Film size={15} />Кадры из видео</button>
           {small.length > 0 && <button className="btn" title="Увеличить фото меньше 768 px на RunPod" onClick={() => setUpIds(ids(small))}><ArrowUpFromLine size={15} />Увеличить мелкие ({small.length})</button>}
+          {included.length > 0 && <button className="btn" title="Подписи для обучения — модель Venice со зрением" onClick={() => setCapIds(ids(nocap.length ? nocap : included))}>
+            <MessageSquareText size={15} />{nocap.length ? `Подписать (${nocap.length})` : 'Подписи заново'}</button>}
           <button className={`btn ${selecting ? 'primary' : ''}`} onClick={() => {
             setSelecting(!selecting)
             setSel([])
@@ -265,7 +270,7 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
       </div>
 
       {busy && <div className="opt-hint" style={{ margin: '6px 0' }}>{busy}</div>}
-      {tab !== 'all' && tab !== 'issues' && <div className="opt-hint" style={{ margin: '6px 0 10px' }}>{stages.find((s) => s.id === tab)?.hint}</div>}
+      {tab !== 'all' && tab !== 'issues' && tab !== 'nocap' && <div className="opt-hint" style={{ margin: '6px 0 10px' }}>{stages.find((s) => s.id === tab)?.hint}</div>}
 
       {!p.items.length ? (
         <div className="lora-drop">
@@ -307,6 +312,7 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
               {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
             <button className="btn" onClick={() => setUpIds(sel)}><ArrowUpFromLine size={15} />Увеличить</button>
+            <button className="btn" onClick={() => setCapIds(sel)}><MessageSquareText size={15} />Подписать</button>
             <button className="btn" onClick={() => act(api.lora.items(id, sel, { excluded: true }))}><EyeOff size={15} />Исключить</button>
             <button className="btn" onClick={() => act(api.lora.items(id, sel, { excluded: false }))}><Eye size={15} />Вернуть</button>
             <button className="btn ghost danger" onClick={async () => {
@@ -320,13 +326,19 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
         )}
       </AnimatePresence>
 
-      {open && <ItemViewer p={p} dir={dir} onRevert={(it) => act(api.lora.revert(id, it))} id={open} list={shown} issues={issues} stages={stages} onOpen={setOpen} onClose={() => setOpen(null)}
+      {open && <ItemViewer p={p} dir={dir} onRecaption={(it) => api.lora.caption(id, [it]).then((r) => (r.failed ? toast(r.error || 'Не получилось', 'error') : load()))} onRevert={(it) => act(api.lora.revert(id, it))} id={open} list={shown} issues={issues} stages={stages} onOpen={setOpen} onClose={() => setOpen(null)}
         onChange={(ids_, patch) => act(api.lora.items(id, ids_, patch))}
         onRemove={async (it) => {
           const i = shown.findIndex((x) => x.id === it)
           await act(api.lora.removeItems(id, [it]))
           setOpen(shown[i + 1]?.id || shown[i - 1]?.id || null)
         }} />}
+      {capIds && <CaptionDialog p={p} ids={capIds} onClose={() => {
+        setCapIds(null)
+        setSel([])
+        load()
+        onChanged()
+      }} />}
       {upIds && <UpscaleDialog pid={id} ids={upIds} onClose={() => {
         setUpIds(null)
         setSel([])
@@ -342,8 +354,9 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
   )
 }
 
-function ItemViewer({ p, dir, id, list, issues, stages, onOpen, onClose, onChange, onRemove, onRevert }: {
+function ItemViewer({ p, dir, id, list, issues, stages, onOpen, onClose, onChange, onRemove, onRevert, onRecaption }: {
   onRevert(id: string): void
+  onRecaption(id: string): Promise<unknown>
   p: LoraProject; dir: string; id: string; list: LoraItem[]; issues: Map<string, LoraIssue[]>; stages: ReturnType<typeof stagesFor>
   onOpen(id: string): void; onClose(): void; onChange(ids: string[], patch: Partial<LoraItem>): void; onRemove(id: string): void
 }) {
@@ -351,7 +364,8 @@ function ItemViewer({ p, dir, id, list, issues, stages, onOpen, onClose, onChang
   const i = list.findIndex((x) => x.id === id)
   const [caption, setCaption] = useState(it?.caption || '')
   const [showOrig, setShowOrig] = useState(false)
-  useEffect(() => setCaption(it?.caption || ''), [id])
+  const [capBusy, setCapBusy] = useState(false)
+  useEffect(() => setCaption(it?.caption || ''), [id, it?.caption])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).tagName === 'TEXTAREA') return
@@ -395,8 +409,13 @@ function ItemViewer({ p, dir, id, list, issues, stages, onOpen, onClose, onChang
             <select className="input" value={it.stage} onChange={(e) => onChange([it.id], { stage: e.target.value as LoraStage })}>
               {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select></div>
-          <div className="field"><label>Подпись для обучения</label>
-            <textarea className="input" rows={6} placeholder="Заполнится на этапе подписей (скоро). Можно написать вручную: что на фото, кроме самой внешности, — одежда, поза, место, свет."
+          <div className="field"><label className="row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>Подпись для обучения
+            <button className="btn ghost sm" disabled={capBusy} onClick={async () => {
+              setCapBusy(true)
+              await onRecaption(it.id)
+              setCapBusy(false)
+            }}>{capBusy ? <Loader2 size={13} className="spin" /> : <MessageSquareText size={13} />}{it.caption ? 'Заново' : 'Подписать'}</button></label>
+            <textarea className="input" rows={7} placeholder="Что на фото, кроме самой внешности: одежда, поза, место, свет. Начинается со слова-триггера. Можно написать вручную или нажать «Подписать»."
               value={caption} onChange={(e) => setCaption(e.target.value)} onBlur={() => caption !== it.caption && onChange([it.id], { caption })} /></div>
           <div className="lora-viewer-actions">
             <button className="btn" onClick={() => onChange([it.id], { excluded: !it.excluded })}>{it.excluded ? <><Eye size={15} />Вернуть в обучение</> : <><EyeOff size={15} />Исключить</>}</button>
@@ -412,7 +431,7 @@ function UpscaleDialog({ pid, ids, onClose }: { pid: string; ids: string[]; onCl
   const [mode, setMode] = useState<'max' | 'fast'>('max')
   const [prog, setProg] = useState<{ done: number; total: number; failed: number } | null>(null)
   const [result, setResult] = useState<string>('')
-  useEffect(() => api.lora.onProgress((p) => p.pid === pid && setProg(p)), [pid])
+  useEffect(() => api.lora.onProgress((p) => p.pid === pid && p.op === 'upscale' && setProg(p)), [pid])
   const m = UPSCALE_MODES.find((x) => x.id === mode)!
   const running = !!prog && !result
   const minutes = Math.max(1, Math.round((ids.length * m.sec) / 3 / 60 + (mode === 'max' ? 2 : 1)))
@@ -449,6 +468,53 @@ function UpscaleDialog({ pid, ids, onClose }: { pid: string; ids: string[]; onCl
             <div>{result || `Увеличиваю на RunPod… ${prog.done} из ${prog.total}${prog.failed ? ` (ошибок: ${prog.failed})` : ''}`}</div>
             <div className="lora-bar"><span style={{ width: `${(prog.done / prog.total) * 100}%` }} /></div>
             {!result && prog.done === 0 && <span className="sub">Первое фото дольше: RunPod включает видеокарту и загружает модель.</span>}
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+function CaptionDialog({ p, ids, onClose }: { p: LoraProject; ids: string[]; onClose(): void }) {
+  const [prog, setProg] = useState<{ done: number; total: number; failed: number } | null>(null)
+  const [result, setResult] = useState('')
+  useEffect(() => api.lora.onProgress((x) => x.pid === p.id && x.op === 'caption' && setProg(x)), [p.id])
+  const running = !!prog && !result
+  const filled = p.items.filter((i) => ids.includes(i.id) && i.caption.trim()).length
+  return (
+    <Modal open onClose={() => (running ? api.lora.captionStop() : onClose())} width={600} icon={<MessageSquareText size={18} />}
+      title={`Подписи для обучения: ${ids.length} фото`}
+      footer={result ? <button className="btn primary" onClick={onClose}><Check size={14} />Готово</button> : running ? (
+        <button className="btn" onClick={() => api.lora.captionStop()}><X size={14} />Остановить</button>
+      ) : <>
+        <button className="btn ghost" onClick={onClose}>Отмена</button>
+        <button className="btn primary" onClick={async () => {
+          setProg({ done: 0, total: ids.length, failed: 0 })
+          try {
+            const r = await api.lora.caption(p.id, ids)
+            setResult((r.stopped ? `Остановлено. Подписано: ${r.done}.` : `Подписано: ${r.done}${r.failed ? `, не получилось: ${r.failed} — ${r.error}` : ''}.`)
+              + ` Модель ${r.model}, ~$${r.cost.toFixed(3)}. Проверьте несколько подписей в просмотре фото.`)
+          } catch (e) {
+            setResult(errText(e))
+          }
+        }}><MessageSquareText size={14} />Подписать</button>
+      </>}>
+      <div className="lora-form">
+        {!prog && (
+          <div className="opt-hint">
+            Модель Venice со зрением опишет каждое фото по-английски и начнёт подпись со слова <b className="mono">{p.trigger}</b>.
+            {p.kind === 'character'
+              ? ' В подписи попадёт то, что меняется от фото к фото: одежда, причёска, поза, выражение, место, свет. Черты лица, цвет глаз, телосложение не описываются — их LoRA выучит из слова-триггера.'
+              : ' В подписи попадёт всё, кроме того, что LoRA должна выучить из слова-триггера.'}
+            {p.notes.trim() && ' Заметки к набору модель учтёт как контекст.'}
+            {filled > 0 && <><br /><br />У {filled} из этих фото подпись уже есть — она будет заменена.</>}
+          </div>
+        )}
+        {prog && (
+          <div className="lora-scan" style={{ padding: '24px 0' }}>
+            {!result && <Loader2 size={22} className="spin" />}
+            <div>{result || `Подписываю… ${prog.done} из ${prog.total}${prog.failed ? ` (ошибок: ${prog.failed})` : ''}`}</div>
+            <div className="lora-bar"><span style={{ width: `${(prog.done / prog.total) * 100}%` }} /></div>
           </div>
         )}
       </div>

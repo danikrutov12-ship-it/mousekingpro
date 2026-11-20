@@ -145,6 +145,9 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
     load()
   }, [id])
   useEffect(() => api.lora.onTrain((x) => x.pid === id && x.tid && load()), [id])
+  useEffect(() => {
+    api.lora.resume(id)
+  }, [id])
   // для тестового режима (VA_SHOT): открыть отбор кадров без системного окна выбора файла
   useEffect(() => {
     const on = (e: Event) => setVideos((e as CustomEvent<string[]>).detail)

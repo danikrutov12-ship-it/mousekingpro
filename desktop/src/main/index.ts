@@ -1029,6 +1029,11 @@ function handlers() {
   h('lora:trainStop', (_e, pid: string, tid: string) => train.stop(trainKeys(), pid, tid))
   h('lora:trainChoose', (_e, pid: string, tid: string, step: number) => train.choose(trainKeys(), pid, tid, step))
   h('lora:trainRemove', (_e, pid: string, tid: string) => train.removeRun(trainKeys(), pid, tid))
+  // открыт проект — продолжить слежение за его незаконченными обучениями (повторный вызов безопасен)
+  h('lora:resume', (_e, pid: string) => {
+    if (!secrets.get('app:runpod')) return
+    for (const t of lora.get(pid).trainings || []) if (t.status === 'starting' || t.status === 'running') watchTraining(pid, t.id)
+  })
   h('lora:trainDir', (_e, pid: string, tid: string) => lora.trainingDir(pid, tid))
   h('lora:trainOpen', (_e, pid: string, tid: string) => shell.openPath(lora.trainingDir(pid, tid)))
   /** байты видео для отбора кадров: в интерфейсе оно открывается как blob — так canvas может читать пиксели */

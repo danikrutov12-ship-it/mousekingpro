@@ -156,3 +156,37 @@ worker-comfyui 5.10.0 ищет модели в `/runpod-volume/models/{checkpoin
   ffmpeg VSR (`/vsr/backend/ffmpeg/linux_x64/ffmpeg`, есть libx264), звук копируется.
 - Пакет `runpod` нельзя ставить на сетевой диск при старте воркера — см. «Почему воркер раньше не работал» в STATUS.md.
 - **REST `rest.runpod.io` бывает недоступен** — для поиска эндпоинтов/дисков и управления используйте GraphQL `https://api.runpod.io/graphql`.
+
+## Обучение LoRA (с 20.11.2026, не выпущено)
+
+Код: `desktop/src/main/train.ts` (программа), `worker/lora/train.py` (под), `desktop/src/shared/lora.ts` (`BASES` —
+основы, пресеты, карты, оценка). Образ — `ostris/aitoolkit:0.13.43` (CUDA 13: при создании пода
+`allowedCudaVersions: ['13.0','13.1','13.2']`). Обучение — отдельный **под** (не serverless) в Secure Cloud,
+любой датацентр: сетевой диск поду не нужен, всё идёт через S3.
+
+Как идёт запуск:
+1. Программа кладёт на диск через S3 `lora-train/<id>/data/imgNNN.{jpg,png,txt}` и `lora-train/<id>/job.json`
+   (конфиг AI-Toolkit, текст `train.py`, ключи S3 для всего, что под читает и пишет).
+2. Создаёт под (`podFindAndDeployOnDemand`, перебирая карты пресета, что есть в наличии). S3-ключ — в переменных
+   окружения пода `MKP_S3_ACCESS`/`MKP_S3_SECRET`. В `dockerArgs` — загрузчик (base64 → `/tmp/boot.sh`): http-сервер
+   на 8000 из `/tmp/www`, скачивание `job.json` (подпись SigV4 на Python), запуск `train.py`; если скрипт упал —
+   удаляет под сам и спит (чтобы RunPod не перезапускал контейнер).
+3. `train.py`: качает набор, `python run.py config.json` в `/app/ai-toolkit`, разбирает вывод (шаг, loss, сек/шаг),
+   пишет `/tmp/www/status.json` (программа читает через `https://<pod>-8000.proxy.runpod.net/`) и раз в минуту —
+   `lora-train/<id>/status.json` на диск; пробные картинки — в `/tmp/www/samples`. В конце: итоговая LoRA →
+   `models/loras/<триггер>-<основа>-<ММДДЧЧММ>.safetensors`, последние 4 сохранения → `ckpt-N.safetensors`,
+   пробные картинки → `samples/N.jpg`; затем удаляет свой под (`podTerminate` с `RUNPOD_API_KEY`, который RunPod сам
+   кладёт в окружение пода). Сторож в скрипте останавливает всё по пределу времени.
+4. Программа (`watch`) раз в 10 с читает состояние, качает картинки; в конце качает LoRA в папку проекта
+   (`trainings/<id>/final.safetensors`), удаляет набор с диска. После перезапуска программы слежение продолжается
+   (`resumeTrainings`); если под пропал без итога — запуск помечается ошибкой. Аварийно программа сама удаляет под
+   по пределу времени или если он 25 мин молчит.
+
+Подводные камни (проверено):
+- Qwen: текстовый энкодер не сжимать (`quantize_te: false`) — AI-Toolkit переносит его CPU↔GPU при подготовке
+  подписей, а сжатый quanto с torch 2.13 падает: `Couldn't swap QLinear.weight`. Z-Image со сжатым энкодером работает.
+- **Подписанных ссылок (presigned URL) S3 RunPod не понимает** — `401 missing Authorization header`. Поэтому ключ
+  передаётся поду, и поэтому только Secure Cloud (не отдаём ключ на чужие машины Community Cloud).
+- Python `urllib` со стандартным User-Agent получает от S3 RunPod **403** (Cloudflare) — нужен свой заголовок.
+- GraphQL-интроспекция у RunPod закрыта — поля мутаций проверять запуском.
+- Скрипт загрузчика запускать из файла, не через `| bash` (дочерние процессы могут прочитать остаток скрипта из stdin).

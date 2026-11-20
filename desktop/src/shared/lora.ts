@@ -190,6 +190,9 @@ export interface BaseSpec {
   /** сек на одну пробную картинку и минуты на запуск (скачать модель, загрузить, кешировать) */
   sampleSec: number; overheadMin: number
   cacheText: boolean
+  /** сжимать ли текстовый энкодер в fp8. Для Qwen — нет: AI-Toolkit переносит его между CPU и GPU при подготовке
+   *  подписей, а сжатый (quanto QLinear) с torch 2.13 не переносится — «Couldn't swap QLinear.weight» (проверено) */
+  quantizeTe: boolean
   presets: Record<TrainPreset, PresetSpec>
 }
 
@@ -201,7 +204,7 @@ export const BASES: BaseSpec[] = [
   {
     id: 'qwen2512', name: 'Qwen Image 2512', proModel: 'qwen-image-2512',
     note: 'Самая точная передача лица и деталей. Обучение дольше и дороже.',
-    arch: 'qwen_image', path: 'Qwen/Qwen-Image-2512', sampleEvery: 500, sampleSteps: 25, guidance: 4, sampleSec: 30, overheadMin: 18, cacheText: true,
+    arch: 'qwen_image', path: 'Qwen/Qwen-Image-2512', sampleEvery: 500, sampleSteps: 25, guidance: 4, sampleSec: 30, overheadMin: 18, cacheText: true, quantizeTe: false,
     presets: {
       max: { name: 'Максимум', note: 'Модель в полной точности (bf16) на карте 80–96 ГБ, разрешение до 1280.', perImage: 45, min: 2500, max: 4000,
         resolution: [768, 1024, 1280], quantize: false, gpus: GPU_96_80, sec: 3.2, disk: 160 },
@@ -215,7 +218,7 @@ export const BASES: BaseSpec[] = [
     id: 'zimage', name: 'Z-Image Turbo', proModel: 'z-image-turbo',
     note: 'Быстрая генерация (8–9 шагов), обучение в несколько раз дешевле. Учится через адаптер, который сохраняет «турбо».',
     arch: 'zimage', path: 'Tongyi-MAI/Z-Image-Turbo', assistant: 'ostris/zimage_turbo_training_adapter/zimage_turbo_training_adapter_v2.safetensors',
-    sampleEvery: 250, sampleSteps: 9, guidance: 1, sampleSec: 6, overheadMin: 9, cacheText: false,
+    sampleEvery: 250, sampleSteps: 9, guidance: 1, sampleSec: 6, overheadMin: 9, cacheText: false, quantizeTe: true,
     presets: {
       max: { name: 'Максимум', note: 'Модель в bf16, разрешение до 1280.', perImage: 45, min: 2500, max: 4000,
         resolution: [768, 1024, 1280], quantize: false, gpus: [...GPU_32, ...GPU_48], sec: 2.2, disk: 70 },

@@ -91,7 +91,7 @@ function configFor(name: string, trigger: string, base: LoraBase, preset: TrainP
           optimizer_params: { weight_decay: 1e-4 }, timestep_type: 'weighted', dtype: 'bf16', cache_text_embeddings: b.cacheText,
         },
         model: {
-          name_or_path: b.path, arch: b.arch, quantize: ps.quantize, qtype: 'qfloat8', quantize_te: true, qtype_te: 'qfloat8',
+          name_or_path: b.path, arch: b.arch, quantize: ps.quantize, qtype: 'qfloat8', quantize_te: b.quantizeTe, qtype_te: 'qfloat8',
           low_vram: false, ...(b.assistant ? { assistant_lora_path: b.assistant } : {}),
         },
         sample: {

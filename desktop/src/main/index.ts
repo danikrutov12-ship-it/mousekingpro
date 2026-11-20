@@ -37,6 +37,8 @@ import * as wavespeed from './wavespeed'
 import * as vsr from './vsr'
 import * as lora from './lora'
 import * as train from './train'
+import * as faces from './faces'
+import * as likeness from './likeness'
 import * as upscale from './upscale'
 import { isVsr, VSR_MODEL_ID, vsrMode, vsrModel } from '@shared/vsr'
 import { captionInstruction, cleanCaption } from '@shared/lora'
@@ -272,7 +274,7 @@ async function send(req: SendRequest) {
   const label = { text: 'Текст', image: 'Изображение', video: 'Видео', pro: 'Картинка Pro' }[req.mode as Mode]
   let user: Message
   if (req.mode === 'text') {
-    const n = attachments.notes(req.attachments)
+    const n = attachments.notes(req.attachments, !!req.model.vision)
     // файлы без задачи: агент не должен сам решать, что с ними делать
     const noTask = !req.text.trim() && req.attachments.length
       ? '\n\n[Пользователь прислал файлы без задачи. Не вызывай инструменты и ничего не запускай: ' +
@@ -1036,6 +1038,13 @@ function handlers() {
   })
   h('lora:trainDir', (_e, pid: string, tid: string) => lora.trainingDir(pid, tid))
   h('lora:trainOpen', (_e, pid: string, tid: string) => shell.openPath(lora.trainingDir(pid, tid)))
+  // сходство лиц (локально, main/faces.ts): модели скачиваются один раз по кнопке
+  const faceProgress = (pid: string, op: 'faces' | 'facesDl') => (done: number, total: number) =>
+    win && !win.isDestroyed() && win.webContents.send('lora:progress', { pid, op, done, total, failed: 0 })
+  h('faces:status', () => ({ ready: faces.ready(), mb: faces.MODELS_MB }))
+  h('faces:download', (_e, pid: string) => faces.ensureModels((pct) => faceProgress(pid, 'facesDl')(pct, 100)))
+  h('lora:faceCheck', (_e, pid: string) => likeness.checkDataset(pid, faceProgress(pid, 'faces')))
+  h('lora:likeness', (_e, pid: string, tid: string) => likeness.trainingLikeness(pid, tid, faceProgress(pid, 'faces')))
   /** байты видео для отбора кадров: в интерфейсе оно открывается как blob — так canvas может читать пиксели */
   h('lora:readVideo', (_e, path: string) => {
     if (!lora.VIDEO_EXT.has(extname(path).toLowerCase())) throw new Error('Это не видео')
@@ -1582,6 +1591,12 @@ app.whenReady().then(() => {
   if (!process.env.VA_SHOT || process.env.VA_FIREFOX) firefox.start(() => win && !win.isDestroyed() && win.webContents.send('firefox:changed', firefox.status()))
   scheduler.start(() => loadSettings().schedules || [], runSchedule)
   if (!process.env.VA_SHOT) resumeTrainings()
+  // CI: проверка, что движок сравнения лиц (WebAssembly) запускается в собранной программе — результат в VA_SHOT/facetest.txt
+  if (process.env.VA_SHOT && process.env.VA_FACETEST) {
+    const icon = app.isPackaged ? join(process.resourcesPath, 'icon.png') : resolve(__dirname, '../../build/icon.png')
+    faces.selfTest(icon).catch((e) => `ошибка: ${(e as Error).stack || e}`)
+      .then((r) => writeFileSync(join(process.env.VA_SHOT!, 'facetest.txt'), r))
+  }
   mcp.setMcpListener(() => win?.webContents.send('settings:changed', loadSettings()))
   // переход со старого названия: обновить пункт меню и автозапуск под именем Mouse King Pro
   const data = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share')

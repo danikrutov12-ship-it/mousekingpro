@@ -13,6 +13,7 @@ import yauzl from 'yauzl'
 import type { FileChange, Server } from '@shared/types'
 import { APP_DIR } from './config'
 import * as browser from './browser'
+import * as faces from './faces'
 import * as firefox from './firefox'
 import { COMMAND_ENV, getJob, jobLog, startJob, stopJob } from './jobs'
 import { isWin, killTree, SHELL_NAME, shellArgv, spawnOpts, which } from './platform'
@@ -845,14 +846,72 @@ async function firefoxScreenshot(ctx: ToolContext, a: { tab_id?: number }) {
 
 /** Просмотр картинки моделью со зрением — платный; больше LOOK_FREE за ответ — только с разрешения (защита от перебора папки). */
 const LOOK_FREE = 5
-async function describeImage(ctx: ToolContext, a: { path: string; task?: string }) {
-  const path = imgPath(ctx, a.path)
+async function describeImage(ctx: ToolContext, a: { path?: string; paths?: string[]; task?: string }) {
+  const list = [...(a.path ? [a.path] : []), ...(Array.isArray(a.paths) ? a.paths : [])].map((p) => imgPath(ctx, String(p)))
+  if (!list.length) throw new ToolError('Укажи path или paths')
+  if (list.length > 6) throw new ToolError('Не больше 6 картинок за один просмотр')
   const n = ctx.counts ? (ctx.counts.describe = (ctx.counts.describe || 0) + 1) : 0
-  if (n > LOOK_FREE && !(await ctx.approve(`Посмотреть ещё одну картинку (${n}-ю за этот ответ)`,
-    `${rel(ctx, path)}\n\nАгент уже посмотрел ${n - 1} картинок подряд. Если он ищет не то — откажите и уточните задачу в чате.`))) {
+  if (n > LOOK_FREE && !(await ctx.approve(`Посмотреть картинки ещё раз (${n}-й просмотр за этот ответ)`,
+    `${list.map((p) => rel(ctx, p)).join('\n')}\n\nАгент уже смотрел картинки ${n - 1} раз подряд. Если он ищет не то — откажите и уточните задачу в чате.`))) {
     return DENIED
   }
-  return needImages(ctx).describe(path, a.task || 'caption')
+  return needImages(ctx).describe(list.length === 1 ? list[0] : list, a.task || 'caption')
+}
+
+/** Сравнение лиц на компьютере (ArcFace): число сходства вместо «на глаз». Модели скачиваются один раз с разрешения. */
+async function compareFaces(ctx: ToolContext, a: { paths: string[] }) {
+  const paths = (Array.isArray(a.paths) ? a.paths : [a.paths]).filter(Boolean).map((p) => imgPath(ctx, String(p)))
+  if (!paths.length) throw new ToolError('Нужны пути к картинкам (paths)')
+  if (paths.length > 12) throw new ToolError('Не больше 12 картинок за раз')
+  if (!faces.ready()) {
+    if (!(await ctx.approve(`Скачать модели распознавания лиц (~${faces.MODELS_MB} МБ, один раз)`,
+      'Сравнение лиц работает на этом компьютере: бесплатно, фото никуда не отправляются.\n' +
+      'Модели insightface (buffalo_l, для некоммерческого использования) скачиваются с Hugging Face один раз.'))) return DENIED
+    ctx.output?.('Скачиваю модели лиц…\n')
+    await faces.ensureModels((p) => p % 10 === 0 && ctx.output?.(`${p}%\n`))
+  }
+  const name = (p: string) => basename(p)
+  const entries: { label: string; file: string; face: faces.Face }[] = []
+  const notes: string[] = []
+  for (const p of paths) {
+    ctx.output?.(`Ищу лица: ${name(p)}\n`)
+    const list = await faces.faces(p)
+    if (!list.length) notes.push(`${name(p)}: лицо не найдено (слишком мелкое, закрыто, сильно повёрнуто или это не фото человека)`)
+    else if (paths.length === 1) list.forEach((f, i) => entries.push({ label: `лицо ${i + 1}`, file: p, face: f }))
+    else {
+      if (list.length > 1) notes.push(`${name(p)}: лиц ${list.length}, сравниваю самое крупное`)
+      entries.push({ label: name(p), file: p, face: list[0] })
+    }
+  }
+  const out: string[] = []
+  if (entries.length < 2) {
+    out.push(paths.length === 1 ? 'Для сравнения нужны две картинки или фото, где лиц несколько.' : 'Сравнивать нечего: лицо нашлось меньше чем на двух картинках.')
+  } else {
+    const s = (i: number, j: number) => faces.similarity(entries[i].face.emb, entries[j].face.emb)
+    const f = (v: number) => v.toFixed(2)
+    if (entries.length === 2) out.push(`Сходство лиц: **${f(s(0, 1))}** — ${faces.verdict(s(0, 1))}.`)
+    else {
+      out.push(`Сходство с первым (${entries[0].label}):`)
+      for (let i = 1; i < entries.length; i++) out.push(`- ${entries[i].label}: **${f(s(0, i))}** — ${faces.verdict(s(0, i))}`)
+      if (entries.length <= 6) {
+        out.push('', 'Все пары:', '| | ' + entries.map((_, i) => i + 1).join(' | ') + ' |', '|---|' + entries.map(() => '---|').join(''))
+        entries.forEach((e, i) => out.push(`| ${i + 1}. ${e.label} | ` + entries.map((_, j) => (i === j ? '—' : f(s(i, j)))).join(' | ') + ' |'))
+      }
+    }
+    try {
+      const dir = join(ctx.root, 'generated')
+      mkdirSync(dir, { recursive: true })
+      const file = join(dir, `faces-${Date.now()}.png`)
+      writeFileSync(file, faces.sheet(entries.slice(0, 8)))
+      ctx.media?.(file)
+      out.push('', `Выровненные лица (слева направо, как в списке): ${rel(ctx, file)}`)
+    } catch { /* картинка-сравнение не обязательна */ }
+  }
+  if (notes.length) out.push('', ...notes.map((n) => '⚠ ' + n))
+  out.push('', 'Шкала (ArcFace): ≥0.60 — уверенно один человек, 0.45–0.60 — скорее всего один, 0.30–0.45 — сомнительно, <0.30 — разные люди. ' +
+    'Число ниже на профиле, мелком или размытом лице и при сильных фильтрах. Оценивается строение лица, не причёска и не макияж. ' +
+    'Опирайся на это число в ответе; не меряй лица вручную.')
+  return out.join('\n')
 }
 
 async function semanticSearch(ctx: ToolContext, a: { query: string; k?: number }) {
@@ -878,7 +937,7 @@ export interface ImageHooks {
   combine(paths: string[], prompt: string, model?: string): Promise<{ paths: string[]; cost: number | null }>
   upscale(path: string, scale: 2 | 4): Promise<{ paths: string[]; cost: number | null }>
   background(path: string): Promise<{ paths: string[]; cost: number | null }>
-  describe(path: string, task: string): Promise<string>
+  describe(path: string | string[], task: string): Promise<string>
 }
 
 const imgDone = (ctx: ToolContext, r: { paths: string[]; cost: number | null }, extra = '') => {
@@ -999,7 +1058,14 @@ export const TOOLS: Record<string, [ToolFn, ReturnType<typeof schema>]> = {
     schema('remove_background', 'Remove the background (transparent PNG).', { path: S }, ['path'])],
   describe_image: [describeImage,
     schema('describe_image', 'Look at an image with a vision model: task caption (social media caption), alt, ocr (read text), ' +
-      'critique (photo review), prompt (describe as a generation prompt), or any custom question.', { path: S, task: S }, ['path'])],
+      'critique (photo review), prompt (describe as a generation prompt), or any custom question. To compare images, pass them ' +
+      'together in paths (up to 6) — the model sees them side by side in one call. Not needed for images you already see in the chat.',
+      { path: S, paths: { type: 'array', items: S }, task: S }, [])],
+  compare_faces: [compareFaces, schema('compare_faces', 'Measure how similar the faces are (same person or not) with a local face-recognition ' +
+    'model (ArcFace): returns a similarity score per pair and an image of the aligned faces. Free, runs on this computer. Use it for ' +
+    '"похожи ли", "один ли это человек", LoRA likeness checks — never estimate face similarity by eye, pixel math or landmarks. ' +
+    'One image with several faces compares those faces; with 3+ images all are compared to the first.',
+    { paths: { type: 'array', items: S } }, ['paths'])],
   update_plan: [updatePlan, schema('update_plan', 'Show the user a checklist of the task. Use it for any task with 3+ steps: ' +
     'create the plan first, then update statuses as you go (exactly one step in_progress). Always send the full list.',
     { steps: { type: 'array', items: { type: 'object', properties: { title: S, status: { type: 'string', enum: ['pending', 'in_progress', 'done'] } }, required: ['title', 'status'] } } },

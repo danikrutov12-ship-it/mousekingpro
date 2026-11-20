@@ -264,10 +264,11 @@ export class Venice {
   }
 
   /** Описание картинки моделью со зрением. */
-  async describe(model: string, imageB64: string, mime: string, instruction: string): Promise<{ text: string; cost: number }> {
+  async describe(model: string, images: { b64: string; mime: string }[], instruction: string): Promise<{ text: string; cost: number }> {
     const body = {
       model, temperature: 0.3,
-      messages: [{ role: 'user', content: [{ type: 'text', text: instruction }, { type: 'image_url', image_url: { url: `data:${mime};base64,${imageB64}` } }] }],
+      messages: [{ role: 'user', content: [{ type: 'text', text: instruction },
+        ...images.map((im) => ({ type: 'image_url', image_url: { url: `data:${im.mime};base64,${im.b64}` } }))] }],
       venice_parameters: { include_venice_system_prompt: false, strip_thinking_response: true },
     }
     const data = await (await this.post('/chat/completions', body, 120_000)).json()

@@ -1111,3 +1111,21 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .lora-srow img { height: 120px; border-radius: 6px; cursor: zoom-in; object-fit: cover; }
 .lora-upbox code { padding: 3px 8px; border-radius: 6px; background: rgba(0,0,0,.25); font-size: 12px; }
 .lora-scroll { max-height: calc(86vh - 150px); overflow-y: auto; padding-right: 4px; }
+
+/* сходство лиц (ArcFace): набор и пробные картинки обучения */
+.lora-sim, .lora-face { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 600;
+  font-variant-numeric: tabular-nums; background: rgba(0,0,0,.55); color: #fff; }
+.lora-sim.great, .lora-face.great { background: rgba(22,163,74,.85); }
+.lora-sim.good, .lora-face.good { background: rgba(101,163,13,.85); }
+.lora-sim.weak, .lora-face.weak { background: rgba(217,119,6,.9); }
+.lora-sim.bad, .lora-face.bad { background: rgba(220,38,38,.9); }
+.lora-sim.none { background: rgba(0,0,0,.45); }
+.lora-face { position: absolute; right: 6px; bottom: 30px; }
+.lora-shot { position: relative; display: inline-flex; flex: none; }
+.lora-shot .lora-sim { position: absolute; left: 4px; bottom: 4px; }
+.lora-srow .lora-sstep { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.lora-best { display: inline-flex; align-items: center; gap: 2px; font-size: 10px; color: #eab308; font-weight: 600; }
+.lora-lk { display: flex; gap: 8px; margin: 6px 0 2px; align-items: center; }
+.lora-lk > .sub { flex: 1; min-width: 0; }
+.lora-lk > .btn { flex: none; }
+.lora-rising { color: #eab308; font-weight: 600; }

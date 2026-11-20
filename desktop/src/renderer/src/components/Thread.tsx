@@ -3,6 +3,7 @@ import {
   FileText, Film, FolderOpen, Globe, Hourglass, Link2, ListChecks, Loader2, Maximize2, MoreHorizontal, PauseCircle, PenLine,
   Pencil, Play, RefreshCw, Search, Server, Square, Terminal, Undo2, Upload, Volume2, VolumeX, Wallet, Wand2, Wrench, ZoomIn,
   Brain, Camera, Columns3, Image as ImageIcon, Keyboard, Layers, MousePointerClick, Plug, Sparkles, Users,
+  ScanFace,
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -42,6 +43,7 @@ const TOOLS: Record<string, [string, ReactNode, Kind]> = {
   upscale_image: ['Увеличиваю картинку', <ZoomIn size={14} />, 'other'],
   remove_background: ['Убираю фон', <Eraser size={14} />, 'other'],
   describe_image: ['Смотрю на картинку', <Eye size={14} />, 'read'],
+  compare_faces: ['Сравниваю лица', <ScanFace size={14} />, 'read'],
   browser_open: ['Открываю в браузере', <Globe size={14} />, 'web'],
   browser_read: ['Читаю страницу', <Globe size={14} />, 'web'],
   browser_click: ['Нажимаю на странице', <MousePointerClick size={14} />, 'web'],

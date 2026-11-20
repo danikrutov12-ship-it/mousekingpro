@@ -71,7 +71,8 @@ export async function prepare(srcPath: string, rootPath: string): Promise<Attach
   return att
 }
 
-export function notes(list: Attachment[]): string {
+/** Описание вложений для модели. vision — модель получает картинки в этом сообщении и видит их сама. */
+export function notes(list: Attachment[], vision = false): string {
   return list.map((a) => {
     switch (a.kind) {
       case 'text':
@@ -81,7 +82,9 @@ export function notes(list: Attachment[]): string {
       case 'folder':
         return `[Пользователь указал папку: ${a.path}]`
       case 'image':
-        return `[Прикреплено изображение: ${a.rel} — ты видишь его в этом сообщении, если модель понимает картинки]`
+        return vision
+          ? `[Прикреплено изображение: ${a.rel} — оно в этом сообщении, ты его видишь; describe_image для него не нужен]`
+          : `[Прикреплено изображение: ${a.rel} — ты его НЕ видишь; чтобы посмотреть, вызови describe_image]`
       default:
         return `[Прикреплён файл: ${a.rel} (${humanSize(a.size || 0)})]`
     }

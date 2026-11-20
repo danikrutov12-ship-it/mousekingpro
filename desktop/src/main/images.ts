@@ -184,8 +184,11 @@ const DESCRIBE: Record<string, string> = {
   prompt: 'Опиши это изображение как промпт для генерации картинки на русском: объект, стиль, свет, ракурс, фон, детали. Одним абзацем.',
 }
 
-export async function describe(api: Venice, src: string, task: string, visionModel: string): Promise<{ text: string; cost: number }> {
-  return api.describe(visionModel, b64(src), mimeOf(src), DESCRIBE[task] || task)
+/** Посмотреть картинку (или несколько сразу — модель видит их вместе и может сравнить) моделью со зрением. */
+export async function describe(api: Venice, src: string | string[], task: string, visionModel: string): Promise<{ text: string; cost: number }> {
+  const list = Array.isArray(src) ? src : [src]
+  const note = list.length > 1 ? `\n\n(Картинки идут по порядку: ${list.map((_, i) => i + 1).join(', ')}.)` : ''
+  return api.describe(visionModel, list.map((p) => ({ b64: b64(p), mime: mimeOf(p) })), (DESCRIBE[task] || task) + note)
 }
 
 export const projectDir = (root: string) => join(root, 'generated')

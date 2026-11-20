@@ -73,6 +73,8 @@ desktop/src/
 | `workflows.ts` | графы ComfyUI (формат API) для каждой модели; без Electron — проверяется обычным Node |
 | `blend.ts` | «Сохранять исходник»: совмещение генерации с исходным фото, перенос только изменённого |
 | `wavespeed.ts` | Qwen Image 3 Pro / Pro Edit через WaveSpeedAI |
+| `faces.ts` | сравнение лиц на компьютере (SCRFD + ArcFace через onnxruntime-web), скачивание моделей, инструмент `compare_faces` |
+| `likeness.ts` | сходство для «Обучения LoRA»: проверка лиц в наборе, сходство пробных картинок по шагам |
 | `s3.ts`, `vsr.ts` | S3 RunPod с подписью SigV4; «Убрать текст с видео» |
 
 ## Интерфейс (`desktop/src/renderer/src`)

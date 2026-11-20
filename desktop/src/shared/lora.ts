@@ -233,6 +233,27 @@ export const baseSpec = (id: LoraBase) => BASES.find((b) => b.id === id)!
 
 export const stepsFor = (p: PresetSpec, images: number) => Math.round(Math.min(p.max, Math.max(p.min, images * p.perImage)) / 250) * 250
 
+/** Проверка лиц в наборе: лиц на фото и сходство с «образом» по остальным фото (null — лица нет). */
+export interface LoraFaceCheck {
+  items: Record<string, { faces: number; sim: number | null }>
+  /** сколько фото с лицом вошло в «образ» */
+  ref: number
+  at: number
+}
+
+/** Сходство пробных картинок обучения с человеком из набора. */
+export interface LoraLikeness {
+  samples: Record<string, number | null>
+  steps: { step: number; avg: number; n: number }[]
+  /** шаг с лучшим средним сходством среди сохранений */
+  best?: number
+}
+
+/** Пороги сходства (ArcFace) для подсказок в интерфейсе. */
+export const LIKENESS = { great: 0.6, good: 0.45, weak: 0.3 }
+export const likenessLabel = (s: number) =>
+  s >= LIKENESS.great ? 'очень похоже' : s >= LIKENESS.good ? 'похоже' : s >= LIKENESS.weak ? 'слабо похоже' : 'не похоже'
+
 export interface TrainSample { file: string; step: number; i: number; slot?: number }
 
 export interface LoraTraining {

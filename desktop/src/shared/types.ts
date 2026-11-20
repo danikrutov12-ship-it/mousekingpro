@@ -426,8 +426,13 @@ export interface Api {
     trainDir(id: string, tid: string): Promise<string>
     resume(id: string): Promise<void>
     trainOpen(id: string, tid: string): Promise<string>
+    /** модели сравнения лиц: скачаны ли и сколько весят */
+    faceStatus(): Promise<{ ready: boolean; mb: number }>
+    faceDownload(id: string): Promise<void>
+    faceCheck(id: string): Promise<import('./lora').LoraFaceCheck>
+    likeness(id: string, tid: string): Promise<import('./lora').LoraLikeness>
     onTrain(cb: (p: { pid: string; tid?: string; text?: string }) => void): () => void
-    onProgress(cb: (p: { pid: string; op: 'upscale' | 'caption'; done: number; total: number; failed: number }) => void): () => void
+    onProgress(cb: (p: { pid: string; op: 'upscale' | 'caption' | 'faces' | 'facesDl'; done: number; total: number; failed: number }) => void): () => void
   }
   gallery: {
     list(): Promise<GalleryItem[]>

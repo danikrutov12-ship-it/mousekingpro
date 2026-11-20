@@ -1,7 +1,7 @@
 // «Обучение LoRA»: окно запуска (модель, пресет, облако, цена) и карточки запусков (прогресс, пробные картинки, сохранения).
-import { AlertTriangle, Check, Copy, FolderOpen, GraduationCap, Loader2, MessageSquareText, ShieldCheck, Square, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, Copy, FolderOpen, GraduationCap, Loader2, MessageSquareText, ScanFace, ShieldCheck, Square, Star, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { BASES, baseSpec, type LoraBase, type LoraProject, type LoraTraining, type TrainCloud, type TrainPreset } from '@shared/lora'
+import { BASES, baseSpec, LIKENESS, likenessLabel, type LoraBase, type LoraLikeness, type LoraProject, type LoraTraining, type TrainCloud, type TrainPreset } from '@shared/lora'
 import { toast } from '../lib/actions'
 import { api } from '../lib/api'
 import { fileUrl } from '../lib/format'
@@ -10,6 +10,32 @@ import { Modal } from './Modal'
 const errText = (e: unknown) => String((e as Error)?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 const PRESETS: TrainPreset[] = ['max', 'balanced', 'fast']
 type Quote = Awaited<ReturnType<typeof api.lora.quote>>
+
+/** Сходство заметно растёт на последних шагах — обучение остановилось раньше, чем лицо «доучилось». */
+const rising = (lk: LoraLikeness) => {
+  const st = lk.steps.filter((x) => x.n >= 2)
+  if (st.length < 3) return false
+  const last = st[st.length - 1]
+  return lk.best === last.step && last.avg - st[st.length - 3].avg >= 0.04
+}
+
+/** Класс цвета для числа сходства. */
+export const simClass = (v: number) => (v >= LIKENESS.great ? 'great' : v >= LIKENESS.good ? 'good' : v >= LIKENESS.weak ? 'weak' : 'bad')
+
+/** Модели сравнения лиц скачаны? Если нет — спросить и скачать (один раз). false — пользователь отказался. */
+export async function ensureFaceModels(pid: string, onText?: (t: string) => void): Promise<boolean> {
+  const st = await api.lora.faceStatus()
+  if (st.ready) return true
+  if (!confirm(`Для сравнения лиц нужны модели распознавания (~${st.mb} МБ, скачиваются один раз с Hugging Face).\n\n` +
+    'Сравнение работает на этом компьютере: бесплатно, фото никуда не отправляются. Модели insightface — для некоммерческого использования.\n\nСкачать?')) return false
+  const off = api.lora.onProgress((x) => x.pid === pid && x.op === 'facesDl' && onText?.(`Скачиваю модели лиц… ${x.done}%`))
+  try {
+    await api.lora.faceDownload(pid)
+  } finally {
+    off()
+  }
+  return true
+}
 const gpuName = (g?: string) => (g || '').replace(/^NVIDIA (GeForce )?/, '')
 const mins = (m: number) => (m < 60 ? `${Math.round(m)} мин` : `${Math.floor(m / 60)} ч ${Math.round(m % 60)} мин`)
 
@@ -124,11 +150,32 @@ function TrainCard({ pid, t, onChanged }: { pid: string; t: LoraTraining; onChan
   const [dir, setDir] = useState('')
   const [big, setBig] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [lk, setLk] = useState<LoraLikeness | null>(null)
+  const [lkText, setLkText] = useState('')
   const [, tick] = useState(0)
   useEffect(() => {
     api.lora.trainDir(pid, t.id).then(setDir)
   }, [pid, t.id])
   const live = t.status === 'starting' || t.status === 'running'
+  const measure = async (ask: boolean) => {
+    try {
+      if (ask ? !(await ensureFaceModels(pid, setLkText)) : !(await api.lora.faceStatus()).ready) return setLkText('')
+      setLkText('Сравниваю лица с набором…')
+      const off = api.lora.onProgress((x) => x.pid === pid && x.op === 'faces' && setLkText(`Сравниваю лица… ${x.done} из ${x.total}`))
+      try {
+        setLk(await api.lora.likeness(pid, t.id))
+      } finally {
+        off()
+      }
+      setLkText('')
+    } catch (e) {
+      setLkText(errText(e))
+    }
+  }
+  // готовое обучение: сходство считается само, если модели лиц уже скачаны (результат кэшируется)
+  useEffect(() => {
+    if (!live && t.samples.length) measure(false)
+  }, [pid, t.id, live, t.samples.length])
   useEffect(() => {
     if (!live) return
     const iv = setInterval(() => tick((x) => x + 1), 5000)
@@ -200,14 +247,45 @@ function TrainCard({ pid, t, onChanged }: { pid: string; t: LoraTraining; onChan
           )}
         </div>
       )}
+      {steps.length > 0 && (
+        <div className="lora-lk">
+          <ScanFace size={14} style={{ flex: 'none' }} />
+          {lk ? (
+            <span className="sub">Сходство лица с набором (ArcFace, на этом компьютере): ≥{LIKENESS.great} — очень похоже, {LIKENESS.good}–{LIKENESS.great} — похоже, ниже {LIKENESS.weak} — не похоже.
+              {lk.best != null && <> Лучшее сохранение по сходству — <b>шаг {lk.best}</b>.</>}
+              {rising(lk) && <b className="lora-rising"> Сходство всё ещё растёт к последнему шагу — LoRA недообучена: в следующий раз дайте больше шагов.</b>}</span>
+          ) : <span className="sub">{lkText || 'Можно измерить, насколько лицо на пробных картинках похоже на человека из набора.'}</span>}
+          {lkText && !lk && lkText.endsWith('…') ? <Loader2 size={13} className="spin" /> : (
+            <button className="btn sm" disabled={!!lkText && lkText.includes('…')} onClick={() => measure(true)}><ScanFace size={12} />{lk ? 'Пересчитать' : 'Измерить сходство'}</button>
+          )}
+          {lk && t.status === 'done' && lk.best != null && (lk.best === t.steps ? !!t.chosenStep : t.chosenStep !== lk.best) && (
+            <button className="btn sm primary" disabled={busy} onClick={() => act(() => api.lora.trainChoose(pid, t.id, lk.best === t.steps ? 0 : lk.best!))}>
+              Взять шаг {lk.best}</button>
+          )}
+        </div>
+      )}
       {steps.length > 0 && dir && (
         <div className="lora-samples">
           {steps.map((st) => (
             <div key={st} className="lora-srow">
-              <span className="sub">шаг {st}</span>
-              {t.samples.filter((s) => s.step === st).sort((a, z) => a.i - z.i).map((s) => (
-                <img key={s.file} src={fileUrl(`${dir}/samples/${s.file}`)} title={t.prompts[s.i]?.replace('[trigger]', '…')} onClick={() => setBig(s.file)} />
-              ))}
+              <span className="sub lora-sstep">шаг {st}
+                {(() => {
+                  const r = lk?.steps.find((x) => x.step === st)
+                  return r && <span className={`lora-sim ${simClass(r.avg)}`} title={`Среднее сходство лица с набором: ${likenessLabel(r.avg)} (по ${r.n} картинкам)`}>{r.avg.toFixed(2)}</span>
+                })()}
+                {lk?.best === st && <span className="lora-best"><Star size={10} />лучшее</span>}
+              </span>
+              {t.samples.filter((s) => s.step === st).sort((a, z) => a.i - z.i).map((s) => {
+                const v = lk?.samples[s.file]
+                return (
+                  <span key={s.file} className="lora-shot">
+                    <img src={fileUrl(`${dir}/samples/${s.file}`)} title={t.prompts[s.i]?.replace('[trigger]', '…')} onClick={() => setBig(s.file)} />
+                    {lk && s.file in lk.samples && (v == null
+                      ? <span className="lora-sim none" title="Лицо не найдено">—</span>
+                      : <span className={`lora-sim ${simClass(v)}`} title={likenessLabel(v)}>{v.toFixed(2)}</span>)}
+                  </span>
+                )
+              })}
             </div>
           ))}
         </div>

@@ -60,18 +60,23 @@ jobs:
         run: |
           $env:VA_SHOT = "$PWD\shots"
           $env:VA_SCRIPT = "$PWD\test\smoke.json"
+          $env:VA_FACETEST = "1"
           $p = Start-Process -FilePath "dist\win-unpacked\mouse-king-pro.exe" -PassThru
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'программа не завершилась за 2 минуты' }
           Get-ChildItem shots
           if ((Get-ChildItem shots -Filter *.png).Count -lt 4) { throw 'не все снимки сделаны' }
+          # движок сравнения лиц (WebAssembly) запускается в собранной программе
+          Get-Content shots\facetest.txt
+          if (-not (Select-String -Path shots\facetest.txt -Pattern '^ok' -Quiet)) { throw 'движок лиц не запустился' }
 
       - name: Проверка запуска (Linux)
         if: runner.os == 'Linux'
         run: |
-          VA_SHOT=$PWD/shots VA_SCRIPT=$PWD/test/smoke.json timeout 120 \
+          VA_SHOT=$PWD/shots VA_SCRIPT=$PWD/test/smoke.json VA_FACETEST=1 timeout 120 \
             dist/linux-unpacked/mouse-king-pro --no-sandbox --ozone-platform=headless --disable-gpu || true
           ls shots
           test $(ls shots/*.png | wc -l) -ge 4
+          cat shots/facetest.txt; grep -q '^ok' shots/facetest.txt
 
       - uses: actions/upload-artifact@v4
         if: always()

@@ -50,6 +50,14 @@ Guidelines:
   for exactly that in this chat. Even then: explain what will happen and which device will be affected, and wait
   for the user to confirm in a message before running it. If a task seems to require root, tell the user the
   command to run themselves instead.
+- Images attached to the user's message are visible to you directly (the attachment note says so): look at them yourself
+  and answer; do not re-describe them with describe_image.
+- For questions that ask for an opinion or analysis (compare, evaluate, "is it similar", explain), answer right away from
+  what you already see and know, then offer a deeper check if useful. Use the dedicated tool when one exists — e.g.
+  compare_faces for "same person / how similar"; never improvise measurements (pixel math, guessing landmark coordinates,
+  installing libraries) instead.
+- If the task needs more than ~5 tool calls, show a plan with update_plan first. If an approach fails twice (missing
+  library, no pip, wrong tool), stop and change approach or tell the user what is missing — do not pile up workarounds.
 - Never invent tool results. When the task is done, give a short summary of what you did.
 - Reply in the user's language. Use Markdown; put code in fenced blocks.
 {personal}{instructions}`
@@ -69,6 +77,8 @@ Available tools:
 {tools}`
 
 const KNOWLEDGE_BUDGET = 60_000
+/** После стольких «молчаливых» шагов подряд агенту напоминают ответить пользователю. */
+const QUIET_NUDGE = 10
 const CALL_RE = /<tool_call>\s*([\s\S]*?)\s*(?:<\/tool_call>|$)/g
 
 export const stripToolCalls = (text: string) => text.replace(CALL_RE, '').trim()
@@ -431,6 +441,7 @@ export class AgentRun {
 
   private async loop(client: OpenAI, ctx: tools.ToolContext): Promise<void> {
     try {
+      let quiet = 0 // шагов подряд с инструментами и без единого слова пользователю
       for (let step = 0; step < Number(this.settings.max_steps || 40); step++) {
         if (this.stopped) return
         const block = this.hooks.spendBlock()
@@ -461,6 +472,24 @@ export class AgentRun {
         }
         this.pendingImages = []
         if (this.stopped) return
+        quiet = content.trim() ? 0 : quiet + 1
+        if (quiet === QUIET_NUDGE) {
+          this.add({ role: 'user', _hidden: true, content: `[Система: ты сделал ${quiet} шагов подряд и ещё ничего не сказал пользователю. ` +
+            'Если ответ уже можно дать — дай его сейчас. Если нет — одной-двумя фразами скажи, что выяснил и что делаешь дальше, ' +
+            'и не продолжай способ, который не даёт результата.]' })
+        }
+      }
+      // лимит шагов: последний ход без инструментов — итог по уже собранному, чтобы работа не пропала молча
+      if (!this.stopped) {
+        this.add({ role: 'user', _hidden: true, content: '[Система: лимит шагов исчерпан. Инструменты больше не вызывай. ' +
+          'Кратко ответь пользователю по тому, что уже выяснил, и скажи, что осталось сделать.]' })
+        const { content } = await this.completeWithRetry(client, true)
+        const text = stripToolCalls(content)
+        if (text) {
+          const msg: Message = { role: 'assistant', content: text }
+          this.attachUsage(msg)
+          this.add(msg)
+        }
       }
       this.add({ role: 'assistant', content: '', _limit: true })
     } catch (e: any) {
@@ -557,7 +586,7 @@ export class AgentRun {
       combine: async (ps, prompt, m) => paid(await images.combine(this.venice, ps, prompt, editModel(m), ctx())),
       upscale: async (p, s) => paid(await images.upscale(this.venice, p, s, ctx())),
       background: async (p) => paid(await images.background(this.venice, p, ctx())),
-      describe: async (p, task) => {
+      describe: async (p: string | string[], task) => {
         const vision = this.model.vision ? this.model.id : (await this.venice.listModels('text')).find((m) => m.vision)?.id || this.model.id
         const r = await images.describe(this.venice, p, task, vision)
         this.extraCost += r.cost
@@ -583,11 +612,11 @@ export class AgentRun {
   }
 
   /** Перегрузка Venice, сбой сети или 5xx до начала ответа — ждём и повторяем, а не обрываем задачу. */
-  private async completeWithRetry(client: OpenAI): Promise<{ content: string; calls: Call[] }> {
+  private async completeWithRetry(client: OpenAI, noTools = false): Promise<{ content: string; calls: Call[] }> {
     const waits = [3, 8, 20, 45]
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.complete(client)
+        return await this.complete(client, noTools)
       } catch (e: any) {
         const transient = e instanceof OpenAI.APIConnectionError ||
           (e instanceof OpenAI.APIError && [408, 409, 429, 500, 502, 503, 504, 529].includes(e.status as number)) ||
@@ -603,7 +632,7 @@ export class AgentRun {
 
   private partial = false
 
-  private async complete(client: OpenAI): Promise<{ content: string; calls: Call[] }> {
+  private async complete(client: OpenAI, noTools = false): Promise<{ content: string; calls: Call[] }> {
     const body: any = {
       model: this.model.id,
       messages: await this.apiMessages(client),
@@ -616,8 +645,10 @@ export class AgentRun {
         strip_thinking_response: true,
       },
     }
-    if (this.native) body.tools = this.schemas
-    else body.stop = ['<tool_result']
+    if (this.native) {
+      body.tools = this.schemas
+      if (noTools) body.tool_choice = 'none'
+    } else body.stop = ['<tool_result']
 
     this.usage = null
     this.partial = false

@@ -89,6 +89,7 @@ const api: Api = {
     caption: call('lora:caption'), captionStop: call('lora:captionStop'),
     quote: call('lora:quote'), train: call('lora:train'), trainStop: call('lora:trainStop'), trainChoose: call('lora:trainChoose'),
     trainRemove: call('lora:trainRemove'), resume: call('lora:resume'), trainDir: call('lora:trainDir'), trainOpen: call('lora:trainOpen'),
+    faceStatus: call('faces:status'), faceDownload: call('faces:download'), faceCheck: call('lora:faceCheck'), likeness: call('lora:likeness'),
     onTrain: (cb: (p: { pid: string; tid?: string; text?: string }) => void) => {
       const fn = (_: unknown, p: { pid: string; tid?: string; text?: string }) => cb(p)
       ipcRenderer.on('lora:train', fn)

@@ -1,13 +1,13 @@
-import { AlertTriangle, ArrowUpFromLine, Brain, Loader2, RotateCcw, Check, ChevronLeft, ChevronRight, CheckSquare, Eye, EyeOff, Film, FolderInput, GraduationCap, FolderOpen, ImagePlus, MessageSquareText, Plus, ShieldCheck, Trash2, X } from 'lucide-react'
+import { AlertTriangle, ArrowUpFromLine, Brain, Loader2, RotateCcw, Check, ChevronLeft, ChevronRight, CheckSquare, Eye, EyeOff, Film, FolderInput, GraduationCap, FolderOpen, ImagePlus, MessageSquareText, Plus, ScanFace, ShieldCheck, Trash2, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
-import { ISSUE_TEXT, issuesOf, KINDS, MIN_SIDE, stagesFor, type LoraIssue, type LoraItem, type LoraKind, type LoraProject, type LoraStage, type LoraSummary } from '@shared/lora'
+import { ISSUE_TEXT, issuesOf, KINDS, MIN_SIDE, stagesFor, type LoraFaceCheck, type LoraIssue, type LoraItem, type LoraKind, type LoraProject, type LoraStage, type LoraSummary } from '@shared/lora'
 import { toast } from '../lib/actions'
 import { api } from '../lib/api'
 import { fileUrl } from '../lib/format'
 import { Header } from './ChatPage'
 import { LoraFrames } from './LoraFrames'
-import { TrainDialog, TrainRuns } from './LoraTrain'
+import { ensureFaceModels, simClass, TrainDialog, TrainRuns } from './LoraTrain'
 import { Modal } from './Modal'
 
 const IMG = /\.(png|jpe?g|webp|bmp)$/i
@@ -18,6 +18,8 @@ const UPSCALE_MODES = [
 ]
 const UPSCALER: Record<string, string> = { max: 'SeedVR2', fast: 'UltraSharp' }
 const SOURCE: Record<string, string> = { photo: 'фото', import: 'импорт', video: 'видео', generated: 'сгенерировано' }
+/** Фото набора «выбивается», если сходство с остальными ниже этого (у одного человека обычно 0.65–0.85). */
+const FACE_LOW = 0.5
 const errText = (e: unknown) => String((e as Error)?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 /** Слово-триггер из имени: латиница без пробелов + редкое окончание, чтобы не совпасть с обычным словом. */
@@ -127,7 +129,8 @@ function NewProject({ onClose, onCreated }: { onClose(): void; onCreated(p: Lora
 function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): void; onDeleted(): void }) {
   const [p, setP] = useState<LoraProject | null>(null)
   const [dir, setDir] = useState('')
-  const [tab, setTab] = useState<LoraStage | 'all' | 'issues' | 'nocap'>('all')
+  const [tab, setTab] = useState<LoraStage | 'all' | 'issues' | 'nocap' | 'faces'>('all')
+  const [fc, setFc] = useState<LoraFaceCheck | null>(null)
   const [selecting, setSelecting] = useState(false)
   const [sel, setSel] = useState<string[]>([])
   const [open, setOpen] = useState<string | null>(null)
@@ -148,6 +151,28 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
   useEffect(() => {
     api.lora.resume(id)
   }, [id])
+  // проверка лиц: если модели уже скачаны — сама (по кэшу это быстро), иначе по кнопке
+  const checkFaces = async (ask: boolean) => {
+    try {
+      if (ask ? !(await ensureFaceModels(id, setBusy)) : !(await api.lora.faceStatus()).ready) return setBusy('')
+      const off = api.lora.onProgress((x) => x.pid === id && x.op === 'faces' && setBusy(`Ищу и сравниваю лица… ${x.done} из ${x.total}`))
+      try {
+        setFc(await api.lora.faceCheck(id))
+      } finally {
+        off()
+      }
+    } catch (e) {
+      toast(errText(e), 'error')
+    }
+    setBusy('')
+  }
+  useEffect(() => {
+    setFc(null)
+  }, [id])
+  const itemsKey = p ? p.items.map((i) => i.file + (i.excluded ? '-' : '')).join() : ''
+  useEffect(() => {
+    if (p?.kind === 'character' && itemsKey) checkFaces(false)
+  }, [itemsKey])
   // для тестового режима (VA_SHOT): открыть отбор кадров без системного окна выбора файла
   useEffect(() => {
     const on = (e: Event) => setVideos((e as CustomEvent<string[]>).detail)
@@ -166,8 +191,16 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
   const problem = p.items.filter((i) => !i.excluded && issues.get(i.id)?.length)
   const small = p.items.filter((i) => !i.excluded && issues.get(i.id)?.includes('small'))
   const nocap = included.filter((i) => !i.caption.trim())
-  const shown = tab === 'all' ? p.items : tab === 'issues' ? problem : tab === 'nocap' ? nocap : p.items.filter((i) => i.stage === tab)
-  const addStage: LoraStage = tab === 'all' || tab === 'issues' || tab === 'nocap' ? (stages.some((s) => s.id === 'other') ? 'other' : stages[0].id) : tab
+  const faceOf = (it: LoraItem) => fc?.items[it.id]
+  // лицо не найдено там, где оно должно быть (этап «Лицо»), несколько лиц, или фото не похоже на остальные
+  const faceBad = (it: LoraItem) => {
+    const f = faceOf(it)
+    return !!f && ((f.faces === 0 && it.stage === 'face') || f.faces > 1 || (f.sim != null && f.sim < FACE_LOW))
+  }
+  const faceIssues = fc ? included.filter(faceBad).sort((a, z) => (faceOf(a)?.sim ?? -1) - (faceOf(z)?.sim ?? -1)) : []
+  const sims = fc ? included.map((i) => faceOf(i)?.sim).filter((v): v is number => v != null) : []
+  const shown = tab === 'all' ? p.items : tab === 'issues' ? problem : tab === 'nocap' ? nocap : tab === 'faces' ? faceIssues : p.items.filter((i) => i.stage === tab)
+  const addStage: LoraStage = tab === 'all' || tab === 'issues' || tab === 'nocap' || tab === 'faces' ? (stages.some((s) => s.id === 'other') ? 'other' : stages[0].id) : tab
 
   const run = async (label: string, fn: () => Promise<void>) => {
     setBusy(label)
@@ -252,6 +285,7 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
           })}
           {problem.length > 0 && <button className={`filter warn ${tab === 'issues' ? 'on' : ''}`} onClick={() => setTab('issues')}><AlertTriangle size={12} />С проблемами {problem.length}</button>}
           {included.length > 0 && nocap.length > 0 && <button className={`filter ${tab === 'nocap' ? 'on' : ''}`} onClick={() => setTab('nocap')}>Без подписи {nocap.length}</button>}
+          {faceIssues.length > 0 && <button className={`filter warn ${tab === 'faces' ? 'on' : ''}`} onClick={() => setTab('faces')}><ScanFace size={12} />Лица: проверить {faceIssues.length}</button>}
         </div>
         <div className="lora-actions">
           <button className="btn" onClick={async () => addPaths(await api.lora.pick('images'))}><ImagePlus size={15} />Фото</button>
@@ -270,6 +304,8 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
           {small.length > 0 && <button className="btn" title="Увеличить фото меньше 768 px на RunPod" onClick={() => setUpIds(ids(small))}><ArrowUpFromLine size={15} />Увеличить мелкие ({small.length})</button>}
           {included.length > 0 && <button className="btn" title="Подписи для обучения — модель Venice со зрением" onClick={() => setCapIds(ids(nocap.length ? nocap : included))}>
             <MessageSquareText size={15} />{nocap.length ? `Подписать (${nocap.length})` : 'Подписи заново'}</button>}
+          {p.kind === 'character' && included.length > 1 && <button className="btn" title="Найти лицо на каждом фото и сравнить с остальными — бесплатно, на этом компьютере"
+            disabled={!!busy} onClick={() => checkFaces(true)}><ScanFace size={15} />{fc ? 'Лица заново' : 'Проверить лица'}</button>}
           <button className={`btn ${selecting ? 'primary' : ''}`} onClick={() => {
             setSelecting(!selecting)
             setSel([])
@@ -279,7 +315,16 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
 
       <TrainRuns p={p} onChanged={load} />
       {busy && <div className="opt-hint" style={{ margin: '6px 0' }}>{busy}</div>}
-      {tab !== 'all' && tab !== 'issues' && tab !== 'nocap' && <div className="opt-hint" style={{ margin: '6px 0 10px' }}>{stages.find((s) => s.id === tab)?.hint}</div>}
+      {fc && p.kind === 'character' && sims.length > 0 && (tab === 'all' || tab === 'faces') && (
+        <div className="opt-hint" style={{ margin: '6px 0' }}>
+          Лицо найдено на {included.filter((i) => (faceOf(i)?.faces ?? 0) > 0).length} из {included.length} фото · среднее сходство с остальными фото{' '}
+          <b>{(sims.reduce((a, b) => a + b, 0) / sims.length).toFixed(2)}</b>
+          {faceIssues.length > 0
+            ? <> · проверить: {faceIssues.length} (нет лица на этапе «Лицо», несколько лиц или сходство ниже {FACE_LOW} — другой человек, сильный фильтр, маска или лицо слишком мелкое)</>
+            : ' · все фото похожи друг на друга'}
+        </div>
+      )}
+      {tab !== 'all' && tab !== 'issues' && tab !== 'nocap' && tab !== 'faces' && <div className="opt-hint" style={{ margin: '6px 0 10px' }}>{stages.find((s) => s.id === tab)?.hint}</div>}
 
       {!p.items.length ? (
         <div className="lora-drop">
@@ -298,6 +343,14 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
                 {iss.length > 0 && !it.excluded && <span className="lora-warn" title={iss.map((x) => ISSUE_TEXT[x]).join('\n')}><AlertTriangle size={12} />{iss.length}</span>}
                 {it.excluded && <span className="lora-off"><EyeOff size={12} />исключено</span>}
                 {it.upscaled && <span className="lora-up" title={`Увеличено (${UPSCALER[it.upscaled.mode]}) с ${it.upscaled.w}×${it.upscaled.h}`}><ArrowUpFromLine size={11} /></span>}
+                {(() => {
+                  const f = faceOf(it)
+                  if (!f || p.kind !== 'character') return null
+                  if (f.faces === 0) return it.stage === 'face' ? <span className="lora-face bad" title="Лицо не найдено">нет лица</span> : null
+                  return <span className={`lora-face ${f.sim != null && f.sim < FACE_LOW ? 'bad' : f.sim != null ? simClass(f.sim) : ''}`}
+                    title={`${f.faces > 1 ? `Лиц на фото: ${f.faces} — для обучения лучше одно. ` : ''}${f.sim != null ? `Сходство с остальными фото набора: ${f.sim.toFixed(2)}` : ''}`}>
+                    {f.faces > 1 && <>лиц: {f.faces} · </>}{f.sim != null ? f.sim.toFixed(2) : ''}</span>
+                })()}
                 <span className="lora-meta">{stages.find((s) => s.id === it.stage)?.name} · {SOURCE[it.source]}</span>
                 {selecting && <span className={`g-check ${sel.includes(it.id) ? 'on' : ''}`}>{sel.includes(it.id) && <Check size={14} />}</span>}
               </button>

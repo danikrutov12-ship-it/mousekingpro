@@ -1,7 +1,9 @@
-import { Ban, CheckCircle2, Info, Maximize, Plus, ShieldCheck, Sparkles, X, Zap } from 'lucide-react'
-import { isWavespeed, proModel } from '@shared/runpod'
+import { Ban, CheckCircle2, Info, Loader2, Maximize, Plus, ScanFace, ShieldCheck, Sparkles, X, Zap } from 'lucide-react'
+import { useState } from 'react'
+import { canFaceFix, isWavespeed, proModel } from '@shared/runpod'
 import type { Model } from '@shared/types'
-import { saveSettings } from '../lib/actions'
+import { saveSettings, toast } from '../lib/actions'
+import { api } from '../lib/api'
 import { set, useApp } from '../lib/store'
 import { RunpodSpendLine } from './RunpodSpend'
 
@@ -13,6 +15,7 @@ export function ProOptions({ model, photos }: { model: Model | null; photos: num
   const opts: Opts = useApp((s) => s.settings?.pro_opts) || {}
   const negative = useApp((s) => s.proNegative)
   const configured = useApp((s) => !!s.settings?.runpod_endpoint)
+  const [faceDl, setFaceDl] = useState('')
   if (!model) return null
   const m = proModel(model.id)
   const upd = (patch: Partial<Opts>) => saveSettings({ pro_opts: { ...opts, ...patch } })
@@ -83,6 +86,33 @@ export function ProOptions({ model, photos }: { model: Model | null; photos: num
         {!ws && m.family !== 'zimage' && (
           <label className={`chip-toggle ${detail ? 'on' : ''}`} title="Второй лёгкий проход фотореалистичной моделью (Z-Image): возвращает поры кожи и фактуру ткани, форму и цвета не меняет. +5–10 с">
             <input type="checkbox" checked={detail} onChange={(e) => upd({ detail: e.target.checked })} /><Sparkles size={13} />Текстура
+          </label>
+        )}
+        {canFaceFix(m) && (
+          <label className={`chip-toggle ${opts.faceFix ? 'on' : ''}`}
+            title="После генерации программа находит лица, перерисовывает каждое крупно той же моделью с LoRA и вклеивает обратно — лицо чётче и больше похоже на персонажа, особенно на средних и общих планах. +1 запуск на каждое лицо (до 4), крупные лица не трогает">
+            <input type="checkbox" checked={!!opts.faceFix} disabled={!!faceDl} onChange={async (e) => {
+              const on = e.target.checked
+              if (on) {
+                // лица ищутся на компьютере — нужны модели распознавания (один раз)
+                const st = await api.lora.faceStatus()
+                if (!st.ready) {
+                  if (!confirm(`«Уточнить лицо» ищет лица на этом компьютере — нужны модели распознавания (~${st.mb} МБ, скачиваются один раз с Hugging Face, только для некоммерческого использования).\n\nСкачать?`)) return
+                  setFaceDl('0%')
+                  const off = api.lora.onProgress((x) => x.op === 'facesDl' && setFaceDl(`${x.done}%`))
+                  try {
+                    await api.lora.faceDownload('')
+                  } catch (err) {
+                    toast(String((err as Error).message || err), 'error')
+                    return
+                  } finally {
+                    off()
+                    setFaceDl('')
+                  }
+                }
+              }
+              upd({ faceFix: on })
+            }} />{faceDl ? <Loader2 size={13} className="spin" /> : <ScanFace size={13} />}{faceDl ? `Скачиваю модели лиц… ${faceDl}` : 'Уточнить лицо'}
           </label>
         )}
         {!ws && (

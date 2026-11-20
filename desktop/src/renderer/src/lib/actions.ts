@@ -4,7 +4,7 @@ import { api } from './api'
 import { get, set, type Artifact, type PanelTab } from './store'
 import { baseName, fileUrl, videoDuration } from './format'
 import { aspectForPhoto, isReferenceModel, photoProblem, photoSibling } from '@shared/video'
-import { isWavespeed, proModel } from '@shared/runpod'
+import { canFaceFix, isWavespeed, proModel } from '@shared/runpod'
 import { isVsr, VSR_MAX_SECONDS, vsrAreasFor, vsrMode } from '@shared/vsr'
 
 let toastId = 0
@@ -185,6 +185,7 @@ export async function send(text: string, attachments: Attachment[], params?: Rec
       upscale: !isWavespeed(m) && o.upscale, hires: isWavespeed(m) ? !!o.hires : m.kind === 'edit' && (o.hires ?? true),
       detail: !isWavespeed(m) && m.family !== 'zimage' && (o.detail ?? m.kind === 'edit'),
       keep: m.kind === 'edit' ? o.keep !== false : undefined, loras: (o.loras || []).filter((l) => l.name && m.lora),
+      faceFix: canFaceFix(m) && !!o.faceFix,
     } }
     params = undefined
   }

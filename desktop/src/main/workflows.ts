@@ -209,3 +209,11 @@ export function buildWorkflow(p: ProParams, images: string[]): Graph {
   return b.g
 }
 
+
+/** Только увеличение ×2 (4x-UltraSharp) — после «Уточнить лицо», чтобы лица перерисовывались в исходном размере. */
+export function upscaleWorkflow(image: string): Graph {
+  const b = builder()
+  const up = b.add('ImageUpscaleWithModel', { upscale_model: b.add('UpscaleModelLoader', { model_name: '4x-UltraSharp.safetensors' }), image: b.add('LoadImage', { image }) })
+  b.add('SaveImage', { images: b.add('ImageScaleBy', { image: up, upscale_method: 'lanczos', scale_by: 0.5 }), filename_prefix: 'mkp' })
+  return b.g
+}

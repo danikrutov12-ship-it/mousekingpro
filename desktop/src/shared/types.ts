@@ -14,7 +14,7 @@ export interface Settings {
   /** «Убрать текст с видео»: выбранный алгоритм VSR */
   vsr_mode?: string
   /** последние настройки «Картинки Pro» */
-  pro_opts?: { keep?: boolean; hires?: boolean; detail?: boolean; fast?: boolean; strength?: number; upscale?: boolean; aspect?: string; loras?: { name: string; weight: number }[] }
+  pro_opts?: { keep?: boolean; hires?: boolean; detail?: boolean; faceFix?: boolean; fast?: boolean; strength?: number; upscale?: boolean; aspect?: string; loras?: { name: string; weight: number }[] }
   temperature: number
   max_steps: number
   tool_mode: 'auto' | 'native' | 'text'

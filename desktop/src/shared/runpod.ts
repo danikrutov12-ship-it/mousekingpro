@@ -100,7 +100,12 @@ export interface ProParams {
   detail?: boolean
   /** увеличить результат ×2 (4x-UltraSharp) */
   upscale?: boolean
+  /** «Уточнить лицо»: найти лица (локально), перерисовать каждое крупно той же моделью с LoRA и вклеить обратно */
+  faceFix?: boolean
 }
+
+/** У каких моделей есть «Уточнить лицо»: нужна перерисовка по фото (img2img) — это модели «по тексту» на RunPod. */
+export const canFaceFix = (m: ProModel) => m.kind === 'gen' && m.maxRefs > 0 && !isWavespeed(m)
 
 /** Что скачать на сетевой диск: [папка в models/, имя файла, ссылка]. Папки — как в worker-comfyui (unet, clip), а не diffusion_models/text_encoders. */
 export const MODEL_FILES: [string, string, string][] = [

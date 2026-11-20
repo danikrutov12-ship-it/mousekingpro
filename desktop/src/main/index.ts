@@ -515,7 +515,7 @@ async function runPro(req: SendRequest, settings: Settings, project: Project, ch
         params: { ...p, prompt: undefined }, seed: p.seed, parent, projectId: project.id, chatId: chat.id })
     }
     push({ role: 'assistant', _media: r.paths,
-      content: `Готово на ${isWavespeed(m) ? 'WaveSpeed' : 'RunPod'} (${m.name}) за ${r.seconds} с${r.cold ? ', включая запуск видеокарты' : ''}${r.kept != null ? ` · из генерации взято ${Math.round(r.kept * 100)}% кадра, остальное — исходное фото` : ''} — сохранено в ` + r.paths.map((x) => relative(root, x)).join(', ') })
+      content: `Готово на ${isWavespeed(m) ? 'WaveSpeed' : 'RunPod'} (${m.name}) за ${r.seconds} с${r.cold ? ', включая запуск видеокарты' : ''}${r.kept != null ? ` · из генерации взято ${Math.round(r.kept * 100)}% кадра, остальное — исходное фото` : ''}${r.faces != null ? (r.faces ? ` · уточнено лиц: ${r.faces}` : ' · лица уточнять не понадобилось') : ''} — сохранено в ` + r.paths.map((x) => relative(root, x)).join(', ') })
   } catch (e) {
     push({ role: 'assistant', content: (e as Error).message, _error: true })
   } finally {

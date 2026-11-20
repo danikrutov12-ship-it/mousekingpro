@@ -215,7 +215,7 @@ export const BASES: BaseSpec[] = [
     id: 'zimage', name: 'Z-Image Turbo', proModel: 'z-image-turbo',
     note: 'Быстрая генерация (8–9 шагов), обучение в несколько раз дешевле. Учится через адаптер, который сохраняет «турбо».',
     arch: 'zimage', path: 'Tongyi-MAI/Z-Image-Turbo', assistant: 'ostris/zimage_turbo_training_adapter/zimage_turbo_training_adapter_v2.safetensors',
-    sampleEvery: 250, sampleSteps: 9, guidance: 1, sampleSec: 4, overheadMin: 9, cacheText: false,
+    sampleEvery: 250, sampleSteps: 9, guidance: 1, sampleSec: 6, overheadMin: 9, cacheText: false,
     presets: {
       max: { name: 'Максимум', note: 'Модель в bf16, разрешение до 1280.', perImage: 45, min: 2500, max: 4000,
         resolution: [768, 1024, 1280], quantize: false, gpus: [...GPU_32, ...GPU_48], sec: 2.2, disk: 70 },

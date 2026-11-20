@@ -18,7 +18,7 @@ export function TrainDialog({ p, onClose, onCaption }: { p: LoraProject; onClose
   const nocap = included.filter((i) => !i.caption.trim()).length
   const [bases, setBases] = useState<LoraBase[]>(['qwen2512', 'zimage'])
   const [preset, setPreset] = useState<TrainPreset>('max')
-  const [cloud, setCloud] = useState<TrainCloud>('SECURE')
+  const cloud: TrainCloud = 'SECURE' // только Secure Cloud: поду передаётся S3-ключ, на чужие машины его не отдаём
   const [quotes, setQuotes] = useState<Record<string, Quote | string>>({})
   const [busy, setBusy] = useState('')
   useEffect(() => api.lora.onTrain((x) => x.pid === p.id && x.text && setBusy(x.text)), [p.id])
@@ -91,15 +91,8 @@ export function TrainDialog({ p, onClose, onCaption }: { p: LoraProject; onClose
             })}
           </div></div>
 
-        <div className="field"><label>Где обучать</label>
-          <div className="lora-kinds two">
-            <button className={`lora-kind ${cloud === 'SECURE' ? 'on' : ''}`} onClick={() => setCloud('SECURE')}><b><ShieldCheck size={13} /> Secure Cloud</b>
-              <span>Серверы в дата-центрах-партнёрах RunPod. Для фото реального человека — этот вариант.</span></button>
-            <button className={`lora-kind ${cloud === 'COMMUNITY' ? 'on' : ''}`} onClick={() => setCloud('COMMUNITY')}><b>Community Cloud</b>
-              <span>Дешевле на 30–40 %, но это компьютеры частных владельцев — фото попадут на чужую машину.</span></button>
-          </div></div>
-
         <div className="opt-hint">
+          <ShieldCheck size={13} /> Обучение идёт в Secure Cloud — на серверах дата-центров-партнёров RunPod, не на чужих компьютерах.
           Оценка примерная: время шага уточнится по ходу обучения. Каждые 250–500 шагов программа покажет пробные картинки — по ним
           можно выбрать лучшее сохранение. Готовая LoRA сама ляжет на диск RunPod (models/loras) и в папку проекта; видеокарта выключится сама,
           даже если закрыть программу. Предел на случай сбоя: <b>${cap.toFixed(2)}</b> — дольше под не проработает.

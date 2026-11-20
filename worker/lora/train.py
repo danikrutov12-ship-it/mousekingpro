@@ -1,11 +1,13 @@
 # Обучение LoRA на поде RunPod (образ ostris/aitoolkit). Программа кладёт задание на сетевой диск через S3 и
 # создаёт под; загрузчик из dockerArgs скачивает задание (/tmp/job.json — с этим скриптом внутри) и запускает его.
+# S3 RunPod не понимает подписанных ссылок, поэтому под ходит в S3 сам: ключ — в переменных окружения пода
+# MKP_S3_ACCESS / MKP_S3_SECRET (только Secure Cloud; в коде и задании ключа нет).
 #
-# Что делает: качает фото и подписи по одноразовым ссылкам → обучает AI-Toolkit (run.py) → пишет состояние в
+# Что делает: качает фото и подписи с диска → обучает AI-Toolkit (run.py) → пишет состояние в
 # /tmp/www/status.json (его читает программа через прокси RunPod, порт 8000) и раз в минуту — на диск через S3 →
 # загружает LoRA в models/loras, промежуточные сохранения и пробные картинки — в папку задания → удаляет свой под.
 # Сколько бы ни длилось, под не живёт дольше max_seconds: сторож сам всё остановит и удалит под (деньги владельца).
-import glob, json, os, re, shutil, subprocess, threading, time, traceback, urllib.request
+import datetime, glob, hashlib, hmac, json, os, re, shutil, subprocess, threading, time, traceback, urllib.parse, urllib.request
 
 WWW = '/tmp/www'
 DATA = '/data'
@@ -37,10 +39,75 @@ def write_status():
     return data
 
 
+S3 = JOB['s3']  # endpoint, bucket, region
+S3_KEY = (os.environ.get('MKP_S3_ACCESS', ''), os.environ.get('MKP_S3_SECRET', ''))
+PART = 32 * 1024 * 1024
+
+
+def s3(method, key, body=b'', query=None, timeout=600):
+    """Запрос к S3 RunPod с подписью AWS SigV4 (как desktop/src/main/s3.ts)."""
+    enc = lambda x: urllib.parse.quote(x, safe='-_.~')
+    host = urllib.parse.urlparse(S3['endpoint']).netloc
+    path = '/' + '/'.join(enc(x) for x in [S3['bucket'], *key.split('/')])
+    q = '&'.join(f'{enc(k)}={enc(v)}' for k, v in sorted((query or {}).items()))
+    now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    day = now[:8]
+    h = hashlib.sha256(body).hexdigest()
+    hdr = {'host': host, 'x-amz-content-sha256': h, 'x-amz-date': now}
+    names = sorted(hdr)
+    canon = '\n'.join([method, path, q, ''.join(f'{n}:{hdr[n]}\n' for n in names), ';'.join(names), h])
+    scope = f'{day}/{S3["region"]}/s3/aws4_request'
+    to_sign = '\n'.join(['AWS4-HMAC-SHA256', now, scope, hashlib.sha256(canon.encode()).hexdigest()])
+    k = ('AWS4' + S3_KEY[1]).encode()
+    for part in (day, S3['region'], 's3', 'aws4_request'):
+        k = hmac.new(k, part.encode(), hashlib.sha256).digest()
+    sig = hmac.new(k, to_sign.encode(), hashlib.sha256).hexdigest()
+    hdr['authorization'] = f'AWS4-HMAC-SHA256 Credential={S3_KEY[0]}/{scope}, SignedHeaders={";".join(names)}, Signature={sig}'
+    del hdr['host']
+    url = S3['endpoint'] + path + ('?' + q if q else '')
+    # свой User-Agent: стандартный urllib Cloudflare перед RunPod отклоняет (403/1010)
+    hdr['User-Agent'] = 'mkp-lora/1.0'
+    req = urllib.request.Request(url, data=body if method in ('PUT', 'POST') else None, method=method, headers=hdr)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(), r.headers
+
+
+def s3_retry(*a, tries=4, **kw):
+    for n in range(tries):
+        try:
+            return s3(*a, **kw)
+        except Exception as e:  # noqa: BLE001
+            if n == tries - 1:
+                raise
+            log(f'повтор S3 {a[0]} {a[1]}: {e}')
+            time.sleep(5 * (n + 1))
+
+
+def s3_upload(key, path):
+    """Файл на диск: до 32 МБ — одним запросом, больше — по частям."""
+    size = os.path.getsize(path)
+    with open(path, 'rb') as f:
+        if size <= PART:
+            s3_retry('PUT', key, f.read())
+            return
+        body, _ = s3_retry('POST', key, query={'uploads': ''})
+        uid = re.search(rb'<UploadId>([^<]+)</UploadId>', body).group(1).decode()
+        parts = []
+        n = 1
+        while True:
+            chunk = f.read(PART)
+            if not chunk:
+                break
+            _, h = s3_retry('PUT', key, chunk, query={'partNumber': str(n), 'uploadId': uid})
+            parts.append(f'<Part><PartNumber>{n}</PartNumber><ETag>{h.get("etag", "")}</ETag></Part>')
+            n += 1
+        s3_retry('POST', key, ('<CompleteMultipartUpload>' + ''.join(parts) + '</CompleteMultipartUpload>').encode(), query={'uploadId': uid})
+
+
 def http(method, url, data=None, headers=None, tries=4, timeout=600):
     for a in range(tries):
         try:
-            req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+            req = urllib.request.Request(url, data=data, method=method, headers={'User-Agent': 'mkp-lora/1.0', **(headers or {})})
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.read()
         except Exception as e:  # noqa: BLE001
@@ -50,24 +117,9 @@ def http(method, url, data=None, headers=None, tries=4, timeout=600):
             time.sleep(5 * (a + 1))
 
 
-def put_file(url, path):
-    size = os.path.getsize(path)
-    for a in range(4):
-        try:
-            with open(path, 'rb') as f:
-                req = urllib.request.Request(url, data=f, method='PUT', headers={'Content-Length': str(size)})
-                urllib.request.urlopen(req, timeout=1800).read()
-            return
-        except Exception as e:  # noqa: BLE001
-            if a == 3:
-                raise
-            log(f'повтор загрузки {os.path.basename(path)}: {e}')
-            time.sleep(10 * (a + 1))
-
-
 def push_status():
     try:
-        http('PUT', JOB['put']['status'], write_status().encode(), {'Content-Type': 'application/json'}, tries=2, timeout=60)
+        s3_retry('PUT', JOB['put']['status'], write_status().encode(), tries=2, timeout=60)
     except Exception as e:  # noqa: BLE001
         log(f'состояние на диск не записалось: {e}')
 
@@ -190,17 +242,17 @@ def upload_results():
     final = f'{d}/{NAME}.safetensors'
     if not os.path.exists(final):
         raise RuntimeError('AI-Toolkit закончил без итогового файла LoRA')
-    put_file(JOB['put']['final'], final)
+    s3_upload(JOB['put']['final'], final)
     st['final'] = True
     ckpts = sorted(glob.glob(f'{d}/{NAME}_*.safetensors'))
     for slot, (f, url) in enumerate(zip(ckpts[-len(JOB['put']['ckpts']):], JOB['put']['ckpts'])):
         step = int(re.search(r'_(\d+)\.safetensors$', f).group(1))
-        put_file(url, f)
+        s3_upload(url, f)
         st['ckpts'].append({'step': step, 'slot': slot})
         write_status()
     slots = JOB['put']['samples']
     for n, s in enumerate(sorted(st['samples'], key=lambda x: (x['step'], x['i']))[-len(slots):]):
-        put_file(slots[n], WWW + '/samples/' + s['file'])
+        s3_upload(slots[n], WWW + '/samples/' + s['file'])
         s['slot'] = n
 
 
@@ -218,7 +270,7 @@ def main():
         write_status()
         os.makedirs(DATA, exist_ok=True)
         for f in JOB['files']:
-            open(f'{DATA}/{f["name"]}', 'wb').write(http('GET', f['url']))
+            open(f'{DATA}/{f["name"]}', 'wb').write(s3_retry('GET', f['key'])[0])
         log(f'набор скачан: {len(JOB["files"])} файлов')
         st['stage'] = 'load'
         push_status()

@@ -2,9 +2,10 @@
 //
 // Как устроено (подробно — docs/RUNPOD.md, раздел «Обучение LoRA»):
 //  1. Фото и подписи загружаются на сетевой диск через S3 в lora-train/<id>/data/, туда же — задание job.json
-//     (конфиг AI-Toolkit, скрипт worker/lora/train.py и одноразовые подписанные ссылки на всё, что под читает и пишет).
-//  2. Создаётся под (любой датацентр — диск ему не нужен, всё идёт по ссылкам). Загрузчик в dockerArgs скачивает
-//     job.json и запускает train.py.
+//     (конфиг AI-Toolkit, скрипт worker/lora/train.py, пути на диске для всего, что под читает и пишет).
+//  2. Создаётся под (любой датацентр Secure Cloud — диск ему не нужен, всё идёт через S3). Подписанных ссылок
+//     S3 RunPod не понимает (401), поэтому S3-ключ передаётся поду в переменных окружения — только Secure Cloud,
+//     не на чужие машины Community Cloud. Загрузчик в dockerArgs скачивает job.json и запускает train.py.
 //  3. Программа раз в 10 с читает состояние через прокси RunPod (порт 8000), качает пробные картинки.
 //     Если программа закрыта — под доучит сам, положит LoRA в models/loras и удалит себя; состояние останется на диске.
 //  4. Под не живёт дольше предела (оценка ×1.5 + 20 мин): его выключит и сам скрипт, и программа.
@@ -19,6 +20,7 @@ import * as s3 from './s3'
 
 export const IMAGE = 'ostris/aitoolkit:0.13.43'
 const CKPT_SLOTS = 4
+const UA = 'mkp-lora/1.0' // стандартный User-Agent urllib Cloudflare перед RunPod отклоняет
 const SAMPLE_SLOTS = 64
 
 export interface TrainKeys { key: string; s3: { access: string; secret: string } | null; endpoint: string }
@@ -102,24 +104,43 @@ function configFor(name: string, trigger: string, base: LoraBase, preset: TrainP
   }
 }
 
+/** Скачать job.json с диска (подпись SigV4 на Python — как в train.py). */
+export function fetchJobPy(b: s3.S3Cfg, key: string) {
+  return `import datetime,hashlib,hmac,os,urllib.parse,urllib.request
+E=${JSON.stringify(b.endpoint)};B=${JSON.stringify(b.bucket)};R=${JSON.stringify(b.region)};K=${JSON.stringify(key)}
+A,S=os.environ['MKP_S3_ACCESS'],os.environ['MKP_S3_SECRET']
+q=lambda x:urllib.parse.quote(x,safe='-_.~')
+host=urllib.parse.urlparse(E).netloc;path='/'+'/'.join(q(x) for x in [B,*K.split('/')])
+now=datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ');day=now[:8];h=hashlib.sha256(b'').hexdigest()
+canon='\\n'.join(['GET',path,'','host:%s\\nx-amz-content-sha256:%s\\nx-amz-date:%s\\n'%(host,h,now),'host;x-amz-content-sha256;x-amz-date',h])
+scope='%s/%s/s3/aws4_request'%(day,R);k=('AWS4'+S).encode()
+for p in (day,R,'s3','aws4_request'):k=hmac.new(k,p.encode(),hashlib.sha256).digest()
+sig=hmac.new(k,'\\n'.join(['AWS4-HMAC-SHA256',now,scope,hashlib.sha256(canon.encode()).hexdigest()]).encode(),hashlib.sha256).hexdigest()
+hd={'x-amz-content-sha256':h,'x-amz-date':now,'User-Agent':'${UA}','authorization':'AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=%s'%(A,scope,sig)}
+open('/tmp/job.json','wb').write(urllib.request.urlopen(urllib.request.Request(E+path,headers=hd),timeout=120).read())
+`
+}
+
 /** Загрузчик пода: http-сервер на 8000 (состояние для программы), задание, скрипт. Если скрипт упал до того, как
  *  удалил под, — удаляем под отсюда; потом спим, чтобы RunPod не перезапускал контейнер. */
-function bootstrap(jobUrl: string) {
+function bootstrap(b: s3.S3Cfg, jobKey: string) {
   const term = `curl -s https://api.runpod.io/graphql -H "Authorization: Bearer $RUNPOD_API_KEY" -H 'Content-Type: application/json' `
     + `-d "{\\"query\\":\\"mutation { podTerminate(input: {podId: \\\\\\"$RUNPOD_POD_ID\\\\\\"}) }\\"}"`
   const sh = [
     'mkdir -p /tmp/www && cd /tmp/www && (python3 -m http.server 8000 >/dev/null 2>&1 &)',
-    `curl -fsSL --retry 6 --retry-delay 5 '${jobUrl}' -o /tmp/job.json > /tmp/www/runner.log 2>&1`,
+    `for i in 1 2 3 4 5 6; do python3 - > /tmp/www/runner.log 2>&1 <<'PYEOF' && break\n${fetchJobPy(b, jobKey)}PYEOF\nsleep 10; done`,
     `python3 -c 'import json;open("/tmp/train.py","w").write(json.load(open("/tmp/job.json"))["script"])' >> /tmp/www/runner.log 2>&1`,
     'python3 /tmp/train.py >> /tmp/www/runner.log 2>&1',
     'sleep 60', term, 'sleep infinity',
   ].join('\n')
-  return `bash -c 'echo ${Buffer.from(sh).toString('base64')} | base64 -d | bash'`
+  // скрипт — в файл, потом запуск: при «| bash» дочерние процессы могли бы прочитать остаток скрипта из stdin
+  return `bash -c 'echo ${Buffer.from(sh).toString('base64')} | base64 -d > /tmp/boot.sh && bash /tmp/boot.sh < /dev/null'`
 }
 
 export interface StartOpts { base: LoraBase; preset: TrainPreset; cloud: TrainCloud; debugSteps?: number }
 
 export async function start(keys: TrainKeys, pid: string, o: StartOpts, status: (s: string) => void): Promise<LoraTraining> {
+  o = { ...o, cloud: 'SECURE' } // S3-ключ уходит поду — только на серверы дата-центров, не на чужие машины
   const p = lora.get(pid)
   const items = p.items.filter((i) => !i.excluded)
   if (items.length < 5) throw new Error('Для обучения нужно хотя бы 5 фото')
@@ -139,12 +160,13 @@ export async function start(keys: TrainKeys, pid: string, o: StartOpts, status: 
 
   const tid = randomBytes(8).toString('hex')
   const dir = dirOf(tid)
-  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(4, 12)
+  const d = new Date()
+  const stamp = [d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()].map((x) => String(x).padStart(2, '0')).join('')
   const loraName = `${p.trigger.replace(/[^A-Za-z0-9_-]/g, '') || 'lora'}-${o.base}-${stamp}.safetensors`
   const name = `${p.trigger.replace(/[^A-Za-z0-9_]/g, '') || 'lora'}_${o.base}`
 
   // набор → S3 (по 4 файла одновременно)
-  const files: { name: string; url: string }[] = []
+  const files: { name: string; key: string }[] = []
   const queue = items.map((it, n) => ({ it, n }))
   let done = 0
   const up = async () => {
@@ -153,8 +175,7 @@ export async function start(keys: TrainKeys, pid: string, o: StartOpts, status: 
       const stem = `img${String(x.n + 1).padStart(3, '0')}`
       await s3.putBuffer(bucket, `${dir}/data/${stem}${ext}`, readFileSync(lora.itemPath(pid, x.it)))
       await s3.putBuffer(bucket, `${dir}/data/${stem}.txt`, Buffer.from(x.it.caption.trim()))
-      files.push({ name: stem + ext, url: s3.presign(bucket, 'GET', `${dir}/data/${stem}${ext}`) },
-        { name: stem + '.txt', url: s3.presign(bucket, 'GET', `${dir}/data/${stem}.txt`) })
+      files.push({ name: stem + ext, key: `${dir}/data/${stem}${ext}` }, { name: stem + '.txt', key: `${dir}/data/${stem}.txt` })
       status(`Загружаю набор на RunPod… ${++done} из ${items.length}`)
     }
   }
@@ -163,16 +184,17 @@ export async function start(keys: TrainKeys, pid: string, o: StartOpts, status: 
   const prompts = samplePrompts(p)
   const job = {
     steps, max_seconds: est.capMinutes * 60, script: trainScript, files,
+    s3: { endpoint: bucket.endpoint, bucket: bucket.bucket, region: bucket.region },
     config: configFor(name, p.trigger, o.base, o.preset, steps, prompts, !!o.debugSteps),
     put: {
-      status: s3.presign(bucket, 'PUT', `${dir}/status.json`),
-      final: s3.presign(bucket, 'PUT', `models/loras/${loraName}`),
-      ckpts: Array.from({ length: CKPT_SLOTS }, (_, i) => s3.presign(bucket, 'PUT', `${dir}/ckpt-${i}.safetensors`)),
-      samples: Array.from({ length: SAMPLE_SLOTS }, (_, i) => s3.presign(bucket, 'PUT', `${dir}/samples/${i}.jpg`)),
+      status: `${dir}/status.json`,
+      final: `models/loras/${loraName}`,
+      ckpts: Array.from({ length: CKPT_SLOTS }, (_, i) => `${dir}/ckpt-${i}.safetensors`),
+      samples: Array.from({ length: SAMPLE_SLOTS }, (_, i) => `${dir}/samples/${i}.jpg`),
     },
   }
   await s3.putBuffer(bucket, `${dir}/job.json`, Buffer.from(JSON.stringify(job)))
-  const args = bootstrap(s3.presign(bucket, 'GET', `${dir}/job.json`, 2 * 24 * 3600))
+  const args = bootstrap(bucket, `${dir}/job.json`)
 
   // под: перебираем карты, пока RunPod не выдаст свободную
   let pod: { id: string; costPerHr: number; gpu: string } | null = null
@@ -184,6 +206,7 @@ export async function start(keys: TrainKeys, pid: string, o: StartOpts, status: 
         input: {
           name: `mkp-lora-${tid}`, imageName: IMAGE, cloudType: o.cloud, gpuCount: 1, gpuTypeId: g.id,
           containerDiskInGb: b.presets[o.preset].disk, volumeInGb: 0, ports: '8000/http', dockerArgs: args,
+          env: [{ key: 'MKP_S3_ACCESS', value: keys.s3!.access }, { key: 'MKP_S3_SECRET', value: keys.s3!.secret }],
           allowedCudaVersions: ['13.0', '13.1', '13.2'],
         },
       })
@@ -265,6 +288,7 @@ export async function watch(keys: TrainKeys, pid: string, tid: string, notify: (
           // под пропал, а итога нет — значит, его удалили снаружи
           if (!(await podAlive(keys.key, t.podId).catch(() => true))) {
             lora.patchTraining(pid, tid, { status: 'error', error: 'Под RunPod остановлен до конца обучения', finished: Date.now() })
+            await cleanupData(bucket, tid, filesOf(pid, tid))
             notify()
             return
           }

@@ -376,6 +376,13 @@ export interface Api {
     s3(): Promise<{ access: string } | null>
     setS3(access: string, secret: string): Promise<void>
     removeS3(): Promise<void>
+    /** свои LoRA на диске (models/loras); need: 's3' — нет S3-ключа, список не получить */
+    loras(force?: boolean): Promise<{ files: import('./runpod').LoraFile[]; need?: 's3' }>
+    /** выбрать .safetensors на компьютере и загрузить на диск RunPod */
+    loraUpload(): Promise<{ name: string; arch: string | null }[]>
+    loraUploadStop(): Promise<void>
+    loraRemove(name: string): Promise<void>
+    onLoraProgress(cb: (p: { name: string; done: number; total: number }) => void): () => void
   }
   wavespeed: {
     status(): Promise<{ key: boolean; balance: number | null }>

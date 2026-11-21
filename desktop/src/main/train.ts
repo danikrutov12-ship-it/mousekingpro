@@ -60,8 +60,8 @@ async function available(key: string, base: LoraBase, preset: TrainPreset, cloud
 
 // ---------------------------------------------------------------- запуск
 
-async function bucketOf(keys: TrainKeys): Promise<s3.S3Cfg> {
-  if (!keys.s3) throw new Error('Для обучения нужен S3-ключ RunPod: Настройки → RunPod / WaveSpeed')
+export async function bucketOf(keys: TrainKeys): Promise<s3.S3Cfg> {
+  if (!keys.s3) throw new Error('Нужен S3-ключ RunPod: Настройки → RunPod / WaveSpeed')
   const acc = await account(keys.key)
   const volId = acc.endpoints.find((e) => e.id === keys.endpoint)?.networkVolumeId || acc.networkVolumes[0]?.id
   const vol = acc.networkVolumes.find((v) => v.id === volId)

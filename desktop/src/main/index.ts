@@ -39,6 +39,7 @@ import * as lora from './lora'
 import * as train from './train'
 import * as faces from './faces'
 import * as likeness from './likeness'
+import * as loras from './loras'
 import * as upscale from './upscale'
 import { isVsr, VSR_MODEL_ID, vsrMode, vsrModel } from '@shared/vsr'
 import { captionInstruction, cleanCaption } from '@shared/lora'
@@ -1038,6 +1039,37 @@ function handlers() {
   })
   h('lora:trainDir', (_e, pid: string, tid: string) => lora.trainingDir(pid, tid))
   h('lora:trainOpen', (_e, pid: string, tid: string) => shell.openPath(lora.trainingDir(pid, tid)))
+  // свои LoRA на диске RunPod (main/loras.ts): список для выбора, загрузка с компьютера, удаление
+  let loraBucket: { key: string; cfg: Promise<import('./s3').S3Cfg> } | null = null
+  const bucket = () => {
+    const k = trainKeys()
+    const sig = JSON.stringify([k.key, k.s3, k.endpoint])
+    if (!loraBucket || loraBucket.key !== sig) loraBucket = { key: sig, cfg: train.bucketOf(k) }
+    loraBucket.cfg.catch(() => (loraBucket = null))
+    return loraBucket.cfg
+  }
+  h('pro:loras', async (_e, force?: boolean) => {
+    if (!secrets.get('app:runpod') || !secrets.get('app:runpod-s3')) return { files: [], need: 's3' as const }
+    return { files: await loras.list(await bucket(), !!force) }
+  })
+  let loraUploadStop = false
+  h('pro:loraUpload', async () => {
+    const r = await dialog.showOpenDialog(win!, { title: 'LoRA для «Картинки Pro»', properties: ['openFile', 'multiSelections'], filters: [{ name: 'LoRA', extensions: ['safetensors'] }] })
+    if (r.canceled || !r.filePaths.length) return []
+    const cfg = await bucket()
+    loraUploadStop = false
+    const done: { name: string; arch: string | null }[] = []
+    for (const f of r.filePaths) {
+      const name = basename(f)
+      const res = await loras.upload(cfg, f, (d, t) => win && !win.isDestroyed() && win.webContents.send('pro:loraProgress', { name, done: d, total: t }), () => loraUploadStop)
+      done.push(res)
+    }
+    return done
+  })
+  h('pro:loraUploadStop', () => {
+    loraUploadStop = true
+  })
+  h('pro:loraRemove', async (_e, name: string) => loras.remove(await bucket(), name))
   // сходство лиц (локально, main/faces.ts): модели скачиваются один раз по кнопке
   const faceProgress = (pid: string, op: 'faces' | 'facesDl') => (done: number, total: number) =>
     win && !win.isDestroyed() && win.webContents.send('lora:progress', { pid, op, done, total, failed: 0 })

@@ -1129,3 +1129,11 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .lora-lk > .sub { flex: 1; min-width: 0; }
 .lora-lk > .btn { flex: none; }
 .lora-rising { color: #eab308; font-weight: 600; }
+
+/* «Картинка Pro»: выбор своих LoRA */
+.pro-lora-block { display: flex; flex-direction: column; gap: 4px; }
+.pro-lora select.input { padding: 0 8px; min-width: 0; }
+.pro-lora-info { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding-left: 2px; }
+.pro-lora-info code { padding: 1px 6px; border-radius: 5px; background: rgba(0,0,0,.25); color: var(--text); }
+.pro-lora-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pro-lora-actions .sub { display: inline-flex; align-items: center; gap: 5px; }

@@ -16,9 +16,10 @@ const sha = (d: string | Uint8Array) => createHash('sha256').update(d).digest('h
 const hmac = (k: string | Buffer, d: string) => createHmac('sha256', k).update(d).digest()
 const enc = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
 
-async function req(cfg: S3Cfg, method: string, key: string, opts: { query?: Record<string, string>; body?: Uint8Array; timeout?: number } = {}) {
+async function req(cfg: S3Cfg, method: string, key: string, opts: { query?: Record<string, string>; body?: Uint8Array; timeout?: number; range?: [number, number] } = {}) {
   const url = new URL(cfg.endpoint)
-  const path = '/' + [cfg.bucket, ...key.split('/')].map(enc).join('/')
+  // пустой ключ — запрос к самому бакету (список файлов): без «/» в конце
+  const path = '/' + [cfg.bucket, ...(key ? key.split('/') : [])].map(enc).join('/')
   const q = Object.entries(opts.query || {}).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&')
   const now = new Date().toISOString().replace(/[-:]|\.\d{3}/g, '')
   const day = now.slice(0, 8)
@@ -32,6 +33,7 @@ async function req(cfg: S3Cfg, method: string, key: string, opts: { query?: Reco
   const sig = createHmac('sha256', kSign).update(toSign).digest('hex')
   headers.authorization = `AWS4-HMAC-SHA256 Credential=${cfg.access}/${scope}, SignedHeaders=${names.join(';')}, Signature=${sig}`
   delete headers.host
+  if (opts.range) headers.range = `bytes=${opts.range[0]}-${opts.range[1]}`
   const r = await fetch(`${cfg.endpoint}${path}${q ? '?' + q : ''}`, {
     method, headers, body: opts.body as BodyInit | undefined, signal: AbortSignal.timeout(opts.timeout ?? 300_000),
   })
@@ -138,3 +140,27 @@ export async function getText(cfg: S3Cfg, key: string): Promise<string | null> {
     throw e
   }
 }
+
+export interface S3Object { key: string; size: number; modified: number }
+
+/** Список файлов с префиксом (ListObjectsV2, по 1000 за запрос). */
+export async function list(cfg: S3Cfg, prefix: string): Promise<S3Object[]> {
+  const out: S3Object[] = []
+  let token = ''
+  for (let page = 0; page < 50; page++) {
+    const query: Record<string, string> = { 'list-type': '2', prefix }
+    if (token) query['continuation-token'] = token
+    const xml = await (await req(cfg, 'GET', '', { query, timeout: 60_000 })).text()
+    for (const m of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+      const tag = (t: string) => new RegExp(`<${t}>([^<]*)</${t}>`).exec(m[1])?.[1] || ''
+      out.push({ key: tag('Key').replace(/&amp;/g, '&'), size: Number(tag('Size')), modified: Date.parse(tag('LastModified')) || 0 })
+    }
+    token = /<NextContinuationToken>([^<]+)</.exec(xml)?.[1] || ''
+    if (!token || !/<IsTruncated>true</.test(xml)) break
+  }
+  return out
+}
+
+/** Прочитать кусок файла (байты from..to включительно). */
+export const range = (cfg: S3Cfg, key: string, from: number, to: number) =>
+  req(cfg, 'GET', key, { range: [from, to], timeout: 60_000 }).then(async (r) => Buffer.from(await r.arrayBuffer()))

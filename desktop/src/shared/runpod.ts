@@ -139,3 +139,31 @@ export const MODEL_FILES: [string, string, string][] = [
   ['clip', 'qwen3vl_4b_fp8_scaled.safetensors', 'https://huggingface.co/Comfy-Org/Krea2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors'],
   ['checkpoints', 'Qwen-Rapid-v23.safetensors', 'https://huggingface.co/Phr00t/Qwen-Image-Edit-Rapid-AIO/resolve/main/v23/Qwen-Rapid-AIO-NSFW-v23.safetensors'],
 ]
+
+// ---------------------------------------------------------------- свои LoRA на диске RunPod (models/loras)
+
+/** Архитектура LoRA — определяется по слоям и метаданным файла (main/loras.ts). */
+export type LoraArch = 'qwen' | 'zimage' | 'krea2' | 'flux' | 'sdxl'
+
+export const LORA_ARCH: Record<LoraArch, { name: string; families: ProFamily[] }> = {
+  qwen: { name: 'Qwen Image', families: ['qwen-image', 'qwen-edit', 'qwen-rapid'] },
+  zimage: { name: 'Z-Image', families: ['zimage'] },
+  krea2: { name: 'Krea 2', families: ['krea2'] },
+  flux: { name: 'Flux', families: ['kontext', 'chroma'] },
+  sdxl: { name: 'SDXL', families: ['sdxl'] },
+}
+
+export interface LoraFile {
+  /** имя файла в models/loras — его и вписывает воркфлоу */
+  name: string
+  size: number
+  modified: number
+  /** null — не удалось понять, для какой модели */
+  arch: LoraArch | null
+  /** обучена в программе: слово-триггер и проект */
+  trigger?: string
+  project?: string
+}
+
+/** Подходит ли LoRA к модели: true / false / null (неизвестно). */
+export const loraFits = (f: LoraFile, m: ProModel): boolean | null => (f.arch ? LORA_ARCH[f.arch].families.includes(m.family) : null)

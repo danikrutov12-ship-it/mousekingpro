@@ -1,10 +1,11 @@
-import { Ban, CheckCircle2, Info, Loader2, Maximize, Plus, ScanFace, ShieldCheck, Sparkles, X, Zap } from 'lucide-react'
+import { Ban, CheckCircle2, Info, Loader2, Maximize, ScanFace, ShieldCheck, Sparkles, X, Zap } from 'lucide-react'
 import { useState } from 'react'
 import { canFaceFix, isWavespeed, proModel } from '@shared/runpod'
 import type { Model } from '@shared/types'
 import { saveSettings, toast } from '../lib/actions'
 import { api } from '../lib/api'
 import { set, useApp } from '../lib/store'
+import { ProLoras } from './ProLoras'
 import { RunpodSpendLine } from './RunpodSpend'
 
 type Opts = NonNullable<import('@shared/types').Settings['pro_opts']>
@@ -21,14 +22,12 @@ export function ProOptions({ model, photos }: { model: Model | null; photos: num
   const upd = (patch: Partial<Opts>) => saveSettings({ pro_opts: { ...opts, ...patch } })
   const fast = !!(m.fast && opts.fast)
   const negOk = m.negative(fast)
-  const loras = opts.loras || []
   // по умолчанию для правки по фото: больше деталей и текстура (см. actions.ts)
   const ws = isWavespeed(m)
   const hires = ws ? !!opts.hires : opts.hires ?? true
   const detail = opts.detail ?? m.kind === 'edit'
   // у модели со своей силой по умолчанию (Krea 2 — 0.65) сила хранится отдельно, чтобы не путаться с другими моделями
   const strength = opts.strengths?.[m.id] ?? (m.strength ?? opts.strength ?? 0.5)
-  const maxLoras = m.maxLoras ?? 3
   const negNote = negOk ? <><CheckCircle2 size={13} />Негатив работает</>
     : m.fast && fast ? <><Info size={13} />В быстром режиме негатив не учитывается — выключите «Быстро»</>
       : <><Info size={13} />{m.name} не поддерживает негатив — поле не учитывается</>
@@ -125,27 +124,7 @@ export function ProOptions({ model, photos }: { model: Model | null; photos: num
         )}
       </div>
 
-      {m.lora && (
-        <div className="pro-loras">
-          {loras.map((l, i) => (
-            <div key={i} className="pro-lora">
-              <input className="input mono" placeholder="имя_файла.safetensors" value={l.name}
-                onChange={(e) => upd({ loras: loras.map((x, j) => (j === i ? { ...x, name: e.target.value.trim() } : x)) })} />
-              <input type="range" className="range" min={0} max={1.5} step={0.05} value={l.weight}
-                onChange={(e) => upd({ loras: loras.map((x, j) => (j === i ? { ...x, weight: Number(e.target.value) } : x)) })} />
-              <em>{l.weight.toFixed(2)}</em>
-              <button className="icon-btn sm" title="Убрать LoRA" onClick={() => upd({ loras: loras.filter((_, j) => j !== i) })}><X size={12} /></button>
-            </div>
-          ))}
-          {loras.length > maxLoras && <div className="opt-warn">{m.name} берёт первые {maxLoras} LoRA — остальные не подключатся.</div>}
-          {loras.length < maxLoras && (
-            <button className="meta-btn" style={{ opacity: 1 }} onClick={() => upd({ loras: [...loras, { name: '', weight: 0.8 }] })}>
-              <Plus size={13} />LoRA {loras.length ? '' : '(необязательно — файл должен лежать на диске RunPod в models/loras)'}
-            </button>
-          )}
-          {loras.some((l) => l.name) && <div className="sub">LoRA должна быть сделана для семейства этой модели, иначе не подействует или испортит картинку.</div>}
-        </div>
-      )}
+      {m.lora && <ProLoras m={m} opts={opts} />}
     </div>
   )
 }

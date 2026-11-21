@@ -181,10 +181,11 @@ export async function send(text: string, attachments: Attachment[], params?: Rec
     const negative = get().proNegative.trim()
     if (negative && !m.negative(fast)) toast(`${m.name}${fast ? ' в быстром режиме' : ''} не учитывает негатив — отправляю без него`, 'ok')
     extra = { ...extra, pro: {
-      model: m.id, prompt: text, fast, negative: m.negative(fast) ? negative : undefined, strength: o.strength, aspect: o.aspect as any,
+      model: m.id, prompt: text, fast, negative: m.negative(fast) ? negative : undefined,
+      strength: o.strengths?.[m.id] ?? (m.strength ?? o.strength), aspect: o.aspect as any,
       upscale: !isWavespeed(m) && o.upscale, hires: isWavespeed(m) ? !!o.hires : m.kind === 'edit' && (o.hires ?? true),
-      detail: !isWavespeed(m) && m.family !== 'zimage' && (o.detail ?? m.kind === 'edit'),
-      keep: m.kind === 'edit' ? o.keep !== false : undefined, loras: (o.loras || []).filter((l) => l.name && m.lora),
+      detail: !isWavespeed(m) && m.family !== 'zimage' && m.family !== 'krea2' && (o.detail ?? m.kind === 'edit'),
+      keep: m.kind === 'edit' ? o.keep !== false : undefined, loras: (o.loras || []).filter((l) => l.name && m.lora).slice(0, m.maxLoras ?? 3),
       faceFix: canFaceFix(m) && !!o.faceFix,
     } }
     params = undefined

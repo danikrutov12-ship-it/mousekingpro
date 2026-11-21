@@ -26,6 +26,9 @@ export function ProOptions({ model, photos }: { model: Model | null; photos: num
   const ws = isWavespeed(m)
   const hires = ws ? !!opts.hires : opts.hires ?? true
   const detail = opts.detail ?? m.kind === 'edit'
+  // у модели со своей силой по умолчанию (Krea 2 — 0.65) сила хранится отдельно, чтобы не путаться с другими моделями
+  const strength = opts.strengths?.[m.id] ?? (m.strength ?? opts.strength ?? 0.5)
+  const maxLoras = m.maxLoras ?? 3
   const negNote = negOk ? <><CheckCircle2 size={13} />Негатив работает</>
     : m.fast && fast ? <><Info size={13} />В быстром режиме негатив не учитывается — выключите «Быстро»</>
       : <><Info size={13} />{m.name} не поддерживает негатив — поле не учитывается</>
@@ -63,9 +66,9 @@ export function ProOptions({ model, photos }: { model: Model | null; photos: num
         {m.kind === 'gen' && photos > 0 && m.maxRefs > 0 && (
           <label className="ed-slider pro-strength" title="Насколько перерисовать фото: меньше — ближе к оригиналу">
             <span>Изменить фото на</span>
-            <input type="range" className="range" min={0.2} max={0.9} step={0.05} value={opts.strength ?? 0.5}
-              onChange={(e) => upd({ strength: Number(e.target.value) })} />
-            <em>{Math.round((opts.strength ?? 0.5) * 100)}%</em>
+            <input type="range" className="range" min={0.2} max={m.strength ? 1 : 0.9} step={0.05} value={strength}
+              onChange={(e) => upd({ strengths: { ...opts.strengths, [m.id]: Number(e.target.value) }, strength: Number(e.target.value) })} />
+            <em>{Math.round(strength * 100)}%</em>
           </label>
         )}
         {m.kind === 'gen' && (!photos || !m.maxRefs) && (
@@ -83,7 +86,7 @@ export function ProOptions({ model, photos }: { model: Model | null; photos: num
             <input type="checkbox" checked={hires} onChange={(e) => upd({ hires: e.target.checked })} /><Maximize size={13} />Больше деталей
           </label>
         )}
-        {!ws && m.family !== 'zimage' && (
+        {!ws && m.family !== 'zimage' && m.family !== 'krea2' && (
           <label className={`chip-toggle ${detail ? 'on' : ''}`} title="Второй лёгкий проход фотореалистичной моделью (Z-Image): возвращает поры кожи и фактуру ткани, форму и цвета не меняет. +5–10 с">
             <input type="checkbox" checked={detail} onChange={(e) => upd({ detail: e.target.checked })} /><Sparkles size={13} />Текстура
           </label>
@@ -134,7 +137,8 @@ export function ProOptions({ model, photos }: { model: Model | null; photos: num
               <button className="icon-btn sm" title="Убрать LoRA" onClick={() => upd({ loras: loras.filter((_, j) => j !== i) })}><X size={12} /></button>
             </div>
           ))}
-          {loras.length < 3 && (
+          {loras.length > maxLoras && <div className="opt-warn">{m.name} берёт первые {maxLoras} LoRA — остальные не подключатся.</div>}
+          {loras.length < maxLoras && (
             <button className="meta-btn" style={{ opacity: 1 }} onClick={() => upd({ loras: [...loras, { name: '', weight: 0.8 }] })}>
               <Plus size={13} />LoRA {loras.length ? '' : '(необязательно — файл должен лежать на диске RunPod в models/loras)'}
             </button>

@@ -192,6 +192,31 @@ export function buildWorkflow(p: ProParams, images: string[]): Graph {
       finish(b, add('VAEDecode', { samples: sampled, vae }), p, seed)
       break
     }
+    case 'krea2': {
+      // LoRA — на модель и текстовый энкодер (LoraLoader), как в воркфлоу владельца; пустые слоты не подключаются
+      const ckClip = add('CLIPLoader', { clip_name: 'qwen3vl_4b_fp8_scaled.safetensors', type: 'krea2', device: 'default' })
+      const vae = add('VAELoader', { vae_name: 'qwen_image_vae.safetensors' })
+      const [model, clip] = withLoras(b, add('UNETLoader', { unet_name: m.file, weight_dtype: 'default' }), p, ckClip)
+      const positive = add('CLIPTextEncode', { clip, text: p.prompt })
+      const negative = add('ConditioningZeroOut', { conditioning: positive })
+      let sampled: Link
+      if (images[0]) {
+        // по образцу: размер фото сохраняется (~1.5 МП, стороны кратны 16), без обрезки
+        const img = keepAspect(b, add('LoadImage', { image: images[0] }), 1.5)
+        sampled = add('KSampler', {
+          model: add('ModelSamplingAuraFlow', { model, shift: 4 }), seed, steps: 8, cfg: 1, sampler_name: 'euler', scheduler: 'beta',
+          denoise: Math.min(1, Math.max(0.15, p.strength ?? m.strength ?? 0.65)), positive, negative, latent_image: add('VAEEncode', { pixels: img, vae }),
+        })
+      } else {
+        const [width, height] = ASPECTS[p.aspect || '1:1'] || ASPECTS['1:1']
+        sampled = add('KSampler', {
+          model, seed, steps: 8, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1,
+          positive, negative, latent_image: add('EmptyLatentImage', { width, height, batch_size: 1 }),
+        })
+      }
+      finish(b, add('VAEDecode', { samples: sampled, vae }), p, seed)
+      break
+    }
     case 'sdxl': {
       const ckpt = add('CheckpointLoaderSimple', { ckpt_name: m.file })
       const [model, clip] = withLoras(b, ckpt, p, out(ckpt, 1))

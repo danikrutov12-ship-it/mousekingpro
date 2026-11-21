@@ -167,13 +167,23 @@ async function runJob(cfg: RunpodCfg, workflow: unknown, images: { name: string;
   stopped: () => boolean, label: string, cold = false): Promise<{ pngs: Buffer[]; ms: number }> {
   const job = await call(cfg, '/run', { input: { workflow, images } })
   const started = Date.now()
+  let netErrors = 0
   for (;;) {
     if (stopped()) {
       await call(cfg, `/cancel/${job.id}`, {}).catch(() => {})
       throw new Error('Остановлено')
     }
     await new Promise((r) => setTimeout(r, 2000))
-    const s = await call(cfg, `/status/${job.id}`)
+    // сбой сети при опросе не должен терять уже идущую (и оплаченную) задачу — пробуем ещё, до ~1 минуты подряд
+    let s: any
+    try {
+      s = await call(cfg, `/status/${job.id}`)
+      netErrors = 0
+    } catch (e) {
+      if (++netErrors > 30) throw e
+      status(`Нет связи с RunPod, повторяю… (${netErrors})`)
+      continue
+    }
     const sec = Math.round((Date.now() - started) / 1000)
     if (s.status === 'IN_QUEUE') status(cold ? `Включаю видеокарту… ${sec} с` : `В очереди… ${sec} с`)
     else if (s.status === 'IN_PROGRESS') status(`${label}… ${sec} с`)

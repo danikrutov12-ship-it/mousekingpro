@@ -60,7 +60,17 @@
 | `qwen-image-2512` | Qwen Image 2512 | gen | RunPod |
 | `chroma-hd` | Chroma HD | gen | RunPod |
 | `z-image-turbo` | Z-Image Turbo | gen | RunPod |
+| `krea2-turbo` | Krea 2 Turbo (воркфлоу владельца «Krea 2 Reference I2I») | gen, по образцу | RunPod |
 | `realvis-xl`, `juggernaut-xi` | SDXL-чекпоинты | gen | RunPod |
+
+**Krea 2 Turbo** (с 22.11.2026). Файлы: `unet/krea2_turbo_fp8_scaled.safetensors` (13.1 ГБ),
+`clip/qwen3vl_4b_fp8_scaled.safetensors` (5.2 ГБ, `CLIPLoader` тип `krea2`), VAE — общий `qwen_image_vae.safetensors`
+(в воркфлоу владельца он назван `wan_2.1_vae`, официальный шаблон Comfy-Org берёт qwen_image_vae). Нужна ComfyUI ≥ 0.25,
+в образе worker-comfyui 5.10.0 — 0.34. По образцу — как в воркфлоу владельца: фото (~1.5 МП, без обрезки) →
+`VAEEncode` → `KSampler` 8 шагов, cfg 1, euler/beta, `ModelSamplingAuraFlow` shift 4, сила по умолчанию 0.65
+(у модели своя сохранённая сила — `pro_opts.strengths`). Без фото — как официальный шаблон: `EmptyLatentImage`,
+euler/simple, без shift. LoRA — до 2, `LoraLoader` (модель + текстовый энкодер), пустые слоты не подключаются.
+Лицензия Krea 2 — Krea AI Community License.
 
 ### Как идёт запрос (`main/runpod.ts` → `generate`)
 
@@ -72,6 +82,10 @@
    применяется `keepSource` (`blend.ts`). Затем файлы сохраняются в `generated/` и попадают в галерею.
 5. Ошибки ComfyUI вида `value_not_in_list` переводятся в понятный текст (`friendlyError`). Такая ошибка
    заодно перечисляет файлы, которые есть в папке на диске, этим удобно пользоваться для проверки.
+
+**«Уточнить лицо»** (`faceFix`, модели «по тексту»): после генерации главное лицо ищется локально (`faces.ts`),
+перерисовывается отдельной задачей img2img (квадрат ×2.2 вокруг лица, сила 0.45) и вклеивается с мягким краем.
+С «Увеличить ×2» увеличение идёт последней задачей (`upscaleWorkflow`).
 
 ### Особенности правки по фото (Qwen Edit 2511)
 

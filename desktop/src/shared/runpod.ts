@@ -1,6 +1,6 @@
 // «Картинка Pro»: модели на своём RunPod Serverless (ComfyUI). Каталог общий для интерфейса и основного процесса.
 
-export type ProFamily = 'qwen-edit' | 'qwen-rapid' | 'kontext' | 'qwen-image' | 'chroma' | 'zimage' | 'sdxl' | 'qwen3-pro'
+export type ProFamily = 'qwen-edit' | 'qwen-rapid' | 'kontext' | 'qwen-image' | 'chroma' | 'zimage' | 'sdxl' | 'qwen3-pro' | 'krea2'
 
 export interface ProModel {
   id: string
@@ -19,6 +19,10 @@ export interface ProModel {
   note: string
   /** файл модели на сетевом диске (для проверки и SDXL-чекпоинтов) */
   file: string
+  /** сколько своих LoRA можно подключить (по умолчанию 3) */
+  maxLoras?: number
+  /** сила перерисовки фото по умолчанию (img2img) */
+  strength?: number
 }
 
 export const PRO_MODELS: ProModel[] = [
@@ -61,6 +65,13 @@ export const PRO_MODELS: ProModel[] = [
     id: 'z-image-turbo', name: 'Z-Image Turbo', family: 'zimage', kind: 'gen', maxRefs: 1,
     negative: () => false, lora: true, file: 'z_image_turbo_bf16.safetensors',
     note: 'Очень быстрая (8 шагов), хороший фотореализм. Негатив не поддерживает.',
+  },
+  {
+    // воркфлоу владельца «AI Syndicate Krea 2 Reference I2I v1»: фото-образец → VAEEncode → 8 шагов euler/beta, shift 4,
+    // сила 0.65; 2 слота LoRA (модель + текст). Без фото — по тексту, как официальный шаблон Comfy-Org (euler/simple).
+    id: 'krea2-turbo', name: 'Krea 2 Turbo', family: 'krea2', kind: 'gen', maxRefs: 1, maxLoras: 2, strength: 0.65,
+    negative: () => false, lora: true, file: 'krea2_turbo_fp8_scaled.safetensors',
+    note: 'Krea 2 (8 шагов). С фото-образцом — перерисовывает его по промпту: 0.25–0.45 — почти как образец, 0.5–0.7 — заметные изменения, 0.75+ — сильно. Триггер LoRA — в начало промпта. Негатив не поддерживает.',
   },
   {
     id: 'realvis-xl', name: 'RealVisXL V5', family: 'sdxl', kind: 'gen', maxRefs: 1,
@@ -124,5 +135,7 @@ export const MODEL_FILES: [string, string, string][] = [
   ['checkpoints', 'RealVisXL_V5.0_fp16.safetensors', 'https://huggingface.co/SG161222/RealVisXL_V5.0/resolve/main/RealVisXL_V5.0_fp16.safetensors'],
   ['checkpoints', 'Juggernaut-XI-byRunDiffusion.safetensors', 'https://huggingface.co/RunDiffusion/Juggernaut-XI-v11/resolve/main/Juggernaut-XI-byRunDiffusion.safetensors'],
   ['upscale_models', '4x-UltraSharp.safetensors', 'https://huggingface.co/Kim2091/UltraSharp/resolve/main/4x-UltraSharp.safetensors'],
+  ['unet', 'krea2_turbo_fp8_scaled.safetensors', 'https://huggingface.co/Comfy-Org/Krea2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors'],
+  ['clip', 'qwen3vl_4b_fp8_scaled.safetensors', 'https://huggingface.co/Comfy-Org/Krea2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors'],
   ['checkpoints', 'Qwen-Rapid-v23.safetensors', 'https://huggingface.co/Phr00t/Qwen-Image-Edit-Rapid-AIO/resolve/main/v23/Qwen-Rapid-AIO-NSFW-v23.safetensors'],
 ]

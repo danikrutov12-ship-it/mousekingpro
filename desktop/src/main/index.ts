@@ -801,7 +801,9 @@ function handlers() {
       tts: pick(tts), stt: pick(stt),
       edit: edit.map((m: any) => {
         const c = m.model_spec?.constraints || {}
-        return { id: m.id, name: m.model_spec?.name || m.id, price: m.model_spec?.pricing?.inpaint?.usd ?? null,
+        // у правки Venice часто то же имя, что у генерации («Krea 3») — дописываем «Edit», чтобы не путать
+        const name = m.model_spec?.name || m.id
+        return { id: m.id, name: /-edit$/.test(m.id) && !/edit/i.test(name) ? `${name} Edit` : name, price: m.model_spec?.pricing?.inpaint?.usd ?? null,
           max: c.maxInputImages ?? (c.combineImages ? 3 : 1), uncensored: !!m.model_spec?.uncensored }
       }),
     }

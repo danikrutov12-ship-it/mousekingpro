@@ -174,6 +174,12 @@ RunPod переживает сбои сети (до 30 повторов подр
 На диске остались файлы удалённого фейсвапа (`models/{hyperswap,reactor,reswapper,facerestore_models,insightface}`,
 ~3 ГБ) — удалять только с согласия владельца. Модели на диске занимают ~170 ГБ из 200.
 
+**Проверено — Krea 2 с несколькими фото (22.11.2026): не работает без LoRA образцов.** Схема официального шаблона
+(TextEncodeQwenImageEditPlus + опорные латенты + ModelSamplingFlux) без `krea2_style_reference` (ostris) даёт мозаику
+из квадратов; та LoRA переносит стиль, а не лицо. Krea 2 оставлена на одно фото. Задача «дорисовать лицо со второго
+фото на первое» хорошо решается Qwen Edit 2511 с «Сохранять исходник»: сходство лица 0.78, остальное — пиксели исходника.
+В Venice `krea-2-turbo` только по тексту; объединять фото умеет `krea-3-edit` (до 8 фото, в списке «Правка:»).
+
 **Сделано — выбор своих LoRA списком (22.11.2026, `main/loras.ts`, `ProLoras.tsx`):** список `models/loras` через S3
 (ListObjectsV2), для каждой LoRA — архитектура по заголовку safetensors (метаданные `ss_base_model_version`, иначе
 названия слоёв: Krea 2 — `text_fusion`/`txtmlp`/`attn.wk`, Qwen — `transformer_blocks.*.add_k_proj`/`txt_mod`,

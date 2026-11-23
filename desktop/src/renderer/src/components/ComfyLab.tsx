@@ -1,6 +1,6 @@
 // «ComfyUI»: своя лаборатория на RunPod — полный интерфейс ComfyUI в браузере, свои воркфлоу и LoRA.
 // Запуск/остановка, видеокарта и цена, автовыключение при простое, воркфлоу в меню и результаты с диска.
-import { Download, ExternalLink, FlaskConical, Loader2, Play, RefreshCw, Square, Upload } from 'lucide-react'
+import { Copy, Download, ExternalLink, FlaskConical, Loader2, Play, RefreshCw, Square, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { ComfyLabState } from '@shared/types'
 import { saveSettings, toast } from '../lib/actions'
@@ -58,7 +58,7 @@ export function ComfyLabPage() {
       <div className="lab-page">
         <div className="lab-head">
           <h2><FlaskConical size={20} />ComfyUI-лаборатория</h2>
-          <p className="sub">Свой ComfyUI на RunPod: полный интерфейс в браузере, твои воркфлоу и LoRA. Модели, узлы, воркфлоу и результаты лежат
+          <p className="sub">Свой ComfyUI на RunPod: полный интерфейс в браузере, твои воркфлоу и LoRA. Пароль не нужен — «Открыть ComfyUI» входит по ключу сама. Модели, узлы, воркфлоу и результаты лежат
             на диске RunPod и никуда не пропадают — платится только время, пока лаборатория запущена.</p>
         </div>
 
@@ -69,6 +69,11 @@ export function ComfyLabPage() {
             {live && <span className="sub">{st!.gpu}{st!.costPerHr ? ` · $${st!.costPerHr.toFixed(2)}/ч` : ''} · {mins(st!.uptime || 0)} · ≈${spent.toFixed(2)}</span>}
             <span style={{ flex: 1 }} />
             {st?.status === 'ready' && <button className="btn primary" onClick={() => run('', () => api.runpod.labOpen())}><ExternalLink size={15} />Открыть ComfyUI</button>}
+            {st?.status === 'ready' && <button className="btn" title="Ссылка с ключом входа — открыть в другом браузере или на другом устройстве. Не пересылайте её другим: по ней можно пользоваться видеокартой."
+              onClick={() => run('', async () => {
+                await api.runpod.labLink()
+                toast('Ссылка со входом скопирована', 'ok')
+              })}><Copy size={14} />Ссылка со входом</button>}
             {live && <button className="btn" disabled={!!busy} onClick={() => confirm('Выключить лабораторию? Видеокарта освободится, всё сохранённое на диске останется.') && run('Выключаю…', () => api.runpod.labStop())}>
               <Square size={14} />Выключить</button>}
             {st?.status === 'off' && <button className="btn primary" disabled={!!busy} onClick={() => run('Запускаю…', () => api.runpod.labStart())}><Play size={15} />Запустить</button>}

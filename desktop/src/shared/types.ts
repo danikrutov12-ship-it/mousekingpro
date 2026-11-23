@@ -403,6 +403,8 @@ export interface Api {
     labStart(): Promise<import('./types').ComfyLabState>
     labStop(): Promise<void>
     labOpen(): Promise<void>
+    /** скопировать ссылку со встроенным ключом входа */
+    labLink(): Promise<void>
     labFiles(): Promise<{ workflows: string[]; outputs: { key: string; name: string; size: number; modified: number }[] }>
     /** скачать результаты в папку проекта (generated/comfy) и открыть её */
     labDownload(keys: string[]): Promise<string>

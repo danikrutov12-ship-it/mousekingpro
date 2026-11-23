@@ -1091,6 +1091,12 @@ function handlers() {
     if (!s.podId) throw new Error('Лаборатория не запущена')
     await shell.openExternal(comfylab.openUrl(s.podId))
   })
+  // ссылка со встроенным ключом — для другого браузера или устройства
+  h('lab:link', async () => {
+    const s = await comfylab.state(labKey())
+    if (!s.podId) throw new Error('Лаборатория не запущена')
+    clipboard.writeText(comfylab.openUrl(s.podId))
+  })
   h('lab:files', async () => comfylab.files(await bucket()))
   h('lab:download', async (_e, keys: string[]) => {
     const cfg = await bucket()

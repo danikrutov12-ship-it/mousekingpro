@@ -174,6 +174,23 @@ RunPod переживает сбои сети (до 30 повторов подр
 На диске остались файлы удалённого фейсвапа (`models/{hyperswap,reactor,reswapper,facerestore_models,insightface}`,
 ~3 ГБ) — удалять только с согласия владельца. Модели на диске занимают ~170 ГБ из 200.
 
+**Сделано — ComfyUI-лаборатория (24.11.2026, `main/comfylab.ts`, `ComfyLab.tsx`, `worker/comfylab/`):** раздел «ComfyUI» —
+свой ComfyUI с полным интерфейсом на поде RunPod с сетевым диском. Под: образ worker-comfyui 5.10.0 (ComfyUI 0.34),
+`dockerArgs: bash /runpod-volume/comfylab/start.sh`; наружу только `proxy.py` (порт 8000): вход по ключу
+(секрет `app:comfylab`, cookie после `/?key=`), автовыключение при простое (`LAB_IDLE_MIN`, по умолчанию 60 мин:
+нет генераций и запросов интерфейса — под удаляет себя через `RUNPOD_API_KEY`), страховка 8 ч, `/lab/status` для программы.
+На диске `comfylab/`: `custom_nodes` (krea2edit v2.0.0, AD concat, ScaleToTotalPixelsX, rgthree, nd-super-nodes;
+пакеты новых узлов при старте → `pylib`), `user/default/workflows` (меню ComfyUI), `output`, `input`, `logs`.
+Модели — общие с «Картинкой Pro» (`extra_model_paths.yaml`: diffusion_models→unet, text_encoders→clip), SeedVR2 — ссылкой.
+Установка — `worker/comfylab/setup.sh` во временном поде (CPU-под через GraphQL `deployCpuPod`, $0.06/ч, ~10 мин):
+`krea2_turbo_bf16` (26 ГБ), `qwen3vl_4b_bf16` (8.9 ГБ), LoRA `krea2_identity_edit_v1_1/_v2`, `krea2_general_edit_v2`;
+удалены остатки фейсвапа. Диск расширен до 250 ГБ. Воркфлоу владельца готовит `prepare_workflows.py`
+(bf16, свои VAE-имена, чужие LoRA — пустые и выключены, без CacheDiT/SageAttention/easy-use/vrgamedevgirl) — сами JSON
+в репозиторий не кладём (чужие). Видеокарта «Максимум»: PRO 6000 → H100 → A100 80 → 48 ГБ; «Экономно»: A40/A6000 → 24–32 ГБ.
+В EU-RO-1 PRO 6000 часто нет — проверено на A100 SXM 80 ГБ ($2.19/ч): старт ~1 мин, первая генерация 115 с
+(загрузка 35 ГБ с диска), дальше 13–19 с; Edit + SeedVR2 7B — 130 с, 2560×3440. Все 5 воркфлоу прошли.
+LoRA владельца `kigai18-krea-2-base-epoch-10` (Civitai, Krea 2 Raw, без триггера — «the subject») — в models/loras.
+
 **Проверено — Krea 2 с несколькими фото (22.11.2026): не работает без LoRA образцов.** Схема официального шаблона
 (TextEncodeQwenImageEditPlus + опорные латенты + ModelSamplingFlux) без `krea2_style_reference` (ostris) даёт мозаику
 из квадратов; та LoRA переносит стиль, а не лицо. Krea 2 оставлена на одно фото. Задача «дорисовать лицо со второго

@@ -40,6 +40,7 @@ import * as train from './train'
 import * as faces from './faces'
 import * as likeness from './likeness'
 import * as loras from './loras'
+import * as comfylab from './comfylab'
 import * as upscale from './upscale'
 import { isVsr, VSR_MODEL_ID, vsrMode, vsrModel } from '@shared/vsr'
 import { captionInstruction, cleanCaption } from '@shared/lora'
@@ -1072,6 +1073,33 @@ function handlers() {
     loraUploadStop = true
   })
   h('pro:loraRemove', async (_e, name: string) => loras.remove(await bucket(), name))
+  // ComfyUI-лаборатория (main/comfylab.ts)
+  const labKey = () => {
+    const k = secrets.get('app:runpod')
+    if (!k) throw new Error('RunPod не настроен: Настройки → RunPod')
+    return k
+  }
+  h('lab:state', () => (secrets.get('app:runpod') ? comfylab.state(labKey()) : { status: 'off' as const }))
+  h('lab:start', async () => {
+    const o = loadSettings().comfylab || {}
+    return comfylab.start(labKey(), await bucket(), { mode: o.mode || 'max', idleMin: o.idleMin || 60, maxHours: o.maxHours || 8 },
+      (text) => win && !win.isDestroyed() && win.webContents.send('lab:progress', { text }))
+  })
+  h('lab:stop', () => comfylab.stop(labKey()))
+  h('lab:open', async () => {
+    const s = await comfylab.state(labKey())
+    if (!s.podId) throw new Error('Лаборатория не запущена')
+    await shell.openExternal(comfylab.openUrl(s.podId))
+  })
+  h('lab:files', async () => comfylab.files(await bucket()))
+  h('lab:download', async (_e, keys: string[]) => {
+    const cfg = await bucket()
+    const dir = join(store.expand(store.defaultProject().folder), 'generated', 'comfy')
+    mkdirSync(dir, { recursive: true })
+    for (const k of keys) await comfylab.download(cfg, k, join(dir, basename(k)))
+    shell.openPath(dir)
+    return dir
+  })
   // сходство лиц (локально, main/faces.ts): модели скачиваются один раз по кнопке
   const faceProgress = (pid: string, op: 'faces' | 'facesDl') => (done: number, total: number) =>
     win && !win.isDestroyed() && win.webContents.send('lora:progress', { pid, op, done, total, failed: 0 })

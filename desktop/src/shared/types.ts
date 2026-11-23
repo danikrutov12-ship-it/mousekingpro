@@ -3,6 +3,21 @@
 export type Mode = 'text' | 'image' | 'video' | 'pro'
 export type Theme = 'light' | 'dark' | 'system'
 
+/** ComfyUI-лаборатория на RunPod (main/comfylab.ts). */
+export interface ComfyLabState {
+  status: 'off' | 'starting' | 'ready'
+  podId?: string
+  gpu?: string
+  costPerHr?: number
+  /** секунд работы пода */
+  uptime?: number
+  stage?: string
+  /** секунд без действий и предел простоя (после него под выключится сам) */
+  idle?: number
+  idleLimit?: number
+  queue?: { running: number; pending: number }
+}
+
 export interface Settings {
   api_key: string
   base_url: string
@@ -14,6 +29,7 @@ export interface Settings {
   /** «Убрать текст с видео»: выбранный алгоритм VSR */
   vsr_mode?: string
   /** последние настройки «Картинки Pro» */
+  comfylab?: { mode?: 'max' | 'eco'; idleMin?: number; maxHours?: number }
   pro_opts?: { keep?: boolean; hires?: boolean; detail?: boolean; faceFix?: boolean; fast?: boolean; strength?: number; strengths?: Record<string, number>; upscale?: boolean; aspect?: string; loras?: { name: string; weight: number }[] }
   temperature: number
   max_steps: number
@@ -382,6 +398,15 @@ export interface Api {
     loraUpload(): Promise<{ name: string; arch: string | null }[]>
     loraUploadStop(): Promise<void>
     loraRemove(name: string): Promise<void>
+    /** ComfyUI-лаборатория */
+    lab(): Promise<import('./types').ComfyLabState>
+    labStart(): Promise<import('./types').ComfyLabState>
+    labStop(): Promise<void>
+    labOpen(): Promise<void>
+    labFiles(): Promise<{ workflows: string[]; outputs: { key: string; name: string; size: number; modified: number }[] }>
+    /** скачать результаты в папку проекта (generated/comfy) и открыть её */
+    labDownload(keys: string[]): Promise<string>
+    onLab(cb: (p: { text: string }) => void): () => void
     onLoraProgress(cb: (p: { name: string; done: number; total: number }) => void): () => void
   }
   wavespeed: {

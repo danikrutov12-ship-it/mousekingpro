@@ -1,0 +1,19 @@
+# Модели для ComfyUI-лаборатории — общая папка с «Картинкой Pro».
+# Воркер RunPod видит только unet/clip, поэтому diffusion_models и text_encoders указывают туда же.
+lab:
+  base_path: /runpod-volume/models
+  checkpoints: checkpoints
+  diffusion_models: |
+    unet
+    diffusion_models
+  unet: unet
+  text_encoders: |
+    clip
+    text_encoders
+  clip: clip
+  vae: vae
+  loras: loras
+  upscale_models: upscale_models
+  controlnet: controlnet
+  clip_vision: clip_vision
+  custom_nodes: /runpod-volume/comfylab/custom_nodes

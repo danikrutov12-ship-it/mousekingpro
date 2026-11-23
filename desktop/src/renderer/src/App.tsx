@@ -9,6 +9,7 @@ import { CompareDialog } from './components/Compare'
 import { ProjectPage, ProjectsPage } from './components/Projects'
 import { GalleryPage, ViewerHost } from './components/Gallery'
 import { LoraPage } from './components/LoraPage'
+import { ComfyLabPage } from './components/ComfyLab'
 import { SidePanel } from './components/SidePanel'
 import { Sidebar } from './components/Sidebar'
 
@@ -83,6 +84,7 @@ export function App() {
             {view.page === 'projects' && <ProjectsPage />}
             {view.page === 'gallery' && <GalleryPage />}
             {view.page === 'lora' && <LoraPage />}
+            {view.page === 'comfy' && <ComfyLabPage />}
             {view.page === 'project' && <ProjectPage projectId={view.projectId} />}
           </motion.div>
         </AnimatePresence>

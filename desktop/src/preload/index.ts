@@ -60,6 +60,12 @@ const api: Api = {
   } as Api['firefox'],
   runpod: { status: call('runpod:status'), spend: call('runpod:spend'), setKey: call('runpod:setKey'), removeKey: call('runpod:removeKey'),
     s3: call('runpod:s3'), setS3: call('runpod:setS3'), removeS3: call('runpod:removeS3'),
+    lab: call('lab:state'), labStart: call('lab:start'), labStop: call('lab:stop'), labOpen: call('lab:open'), labFiles: call('lab:files'), labDownload: call('lab:download'),
+    onLab: (cb: (p: any) => void) => {
+      const fn = (_e: unknown, p: any) => cb(p)
+      ipcRenderer.on('lab:progress', fn)
+      return () => ipcRenderer.removeListener('lab:progress', fn)
+    },
     loras: call('pro:loras'), loraUpload: call('pro:loraUpload'), loraUploadStop: call('pro:loraUploadStop'), loraRemove: call('pro:loraRemove'),
     onLoraProgress: (cb: (p: any) => void) => {
       const fn = (_e: unknown, p: any) => cb(p)

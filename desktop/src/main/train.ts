@@ -25,7 +25,7 @@ const SAMPLE_SLOTS = 64
 
 export interface TrainKeys { key: string; s3: { access: string; secret: string } | null; endpoint: string }
 
-async function gql(key: string, query: string, variables?: unknown) {
+export async function gql(key: string, query: string, variables?: unknown) {
   const r = await fetch('https://api.runpod.io/graphql', {
     method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(30_000),

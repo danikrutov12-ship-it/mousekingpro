@@ -76,7 +76,8 @@ export async function upload(cfg: S3Cfg, key: string, file: string, progress: (d
         for (let attempt = 1; ; attempt++) {
           try {
             const r = await req(cfg, 'PUT', key, { query: { partNumber: String(n), uploadId }, body })
-            etag = r.headers.get('etag') || ''
+            // Cloudflare перед RunPod отдаёт «слабый» ETag (W/"…") — для сборки частей нужен обычный, иначе 400 InvalidPart
+            etag = (r.headers.get('etag') || '').replace(/^W\//, '')
             break
           } catch (e) {
             if (attempt >= 3 || stopped()) throw e

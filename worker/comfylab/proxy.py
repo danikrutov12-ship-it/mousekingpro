@@ -4,8 +4,11 @@
 #  • Простой: нет запросов из браузера и пустая очередь дольше LAB_IDLE_MIN минут — под удаляет себя сам
 #    (RUNPOD_API_KEY и RUNPOD_POD_ID RunPod кладёт в под). Страховка — LAB_MAX_HOURS с момента запуска.
 #  • /lab/status (с ключом в заголовке) — для программы: простой, очередь, время работы.
-import asyncio, json, os, time, urllib.request
+#  • Путь передаётся как есть (raw: %2F в именах файлов воркфлоу), Origin подменяется на адрес ComfyUI —
+#    иначе он отвечает 404 на открытие воркфлоу и 403 на запуск. Обновлённый файл подхватывается сам.
+import asyncio, json, os, sys, time, urllib.request
 import aiohttp
+from yarl import URL
 from aiohttp import web
 
 UP = 'http://127.0.0.1:8188'
@@ -42,8 +45,11 @@ async def handle(req: web.Request):
     if not (req.method == 'GET' and req.path in ('/queue', '/system_stats', '/api/queue', '/api/system_stats')):
         touch()
     headers = {k: v for k, v in req.headers.items() if k.lower() not in HOP and k.lower() != 'cookie'}
+    # ComfyUI отклоняет (403) запросы, где Origin не совпадает с Host — для него мы «свои»
+    for k in [k for k in headers if k.lower() in ('origin', 'referer')]:
+        headers[k] = UP if k.lower() == 'origin' else UP + '/'
     body = await req.read()
-    async with app['session'].request(req.method, UP + req.rel_url.path_qs, headers=headers, data=body or None,
+    async with app['session'].request(req.method, URL(UP + req.rel_url.raw_path_qs, encoded=True), headers=headers, data=body or None,
                                       allow_redirects=False, timeout=aiohttp.ClientTimeout(total=None, sock_read=600)) as up:
         # тело идёт как есть (без распаковки) — поэтому Content-Encoding оставляем
         resp = web.StreamResponse(status=up.status, headers={k: v for k, v in up.headers.items() if k.lower() not in HOP or k.lower() == 'content-encoding'})
@@ -56,7 +62,7 @@ async def handle(req: web.Request):
 async def websocket(req):
     ws = web.WebSocketResponse(max_msg_size=0)
     await ws.prepare(req)
-    async with app['session'].ws_connect(UP.replace('http', 'ws') + req.rel_url.path_qs, max_msg_size=0) as up:
+    async with app['session'].ws_connect(URL(UP.replace('http', 'ws') + req.rel_url.raw_path_qs, encoded=True), max_msg_size=0, headers={'Origin': UP}) as up:
         async def a2b(src, dst, human):
             async for m in src:
                 if human:
@@ -92,9 +98,18 @@ def terminate(reason):
             print('podTerminate:', e, flush=True)
             time.sleep(10)
 
+MTIME = os.path.getmtime(__file__)
+
 async def watchdog(app):
     while True:
         await asyncio.sleep(60)
+        # новая версия этого файла на диске — перезапускаемся без перезапуска пода
+        try:
+            if os.path.getmtime(__file__) != MTIME:
+                print('proxy.py обновлён — перезапуск', flush=True)
+                os.execv(sys.executable, [sys.executable, __file__])
+        except OSError:
+            pass
         try:
             async with app['session'].get(UP + '/queue', timeout=aiohttp.ClientTimeout(total=10)) as r:
                 q = await r.json()

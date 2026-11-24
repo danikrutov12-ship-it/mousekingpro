@@ -20,7 +20,6 @@
 |---|---|---|---|
 | `mouse-king-upscale` | `runpod/worker-comfyui:5.10.0-base` (шаблон `mkp-upscale`) | 48 ГБ+ | увеличение фото набора LoRA: «Максимум» (SeedVR2 7B) и «Быстро» (4x-UltraSharp) |
 | `mouse-king-vsr` | `eritpchy/video-subtitle-remover:1.4.0-cuda12.8` (шаблон `mkp-vsr`) | 24–48 ГБ | «Убрать текст с видео», все алгоритмы |
-| `mouse-king-vsr-hq` | тот же | 48 ГБ+ | не используется, на паузе (`workersMax 0`) — см. STATUS.md |
 
 ### Настройки, при которых не платим лишнего
 

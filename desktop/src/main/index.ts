@@ -32,14 +32,12 @@ import { isWin, which } from './platform'
 import * as updater from './updater'
 import { isReferenceModel, MAX_REFERENCE_IMAGES } from '@shared/video'
 import * as runpod from './runpod'
-import * as vsr from './vsr'
 import * as lora from './lora'
 import * as faces from './faces'
 import * as likeness from './likeness'
 import * as loras from './loras'
 import * as comfylab from './comfylab'
-import * as upscale from './upscale'
-import { isVsr, VSR_MODEL_ID, vsrMode, vsrModel } from '@shared/vsr'
+import * as s3 from './s3'
 import { captionInstruction, cleanCaption } from '@shared/lora'
 import { setServerSecrets, sshAuth } from './tools'
 import { explain, Venice } from './venice'
@@ -405,7 +403,6 @@ async function runMedia(req: SendRequest, settings: Settings, project: Project, 
     return
   }
   if (req.op) return runOp(req.op, settings, chat, root, push, status)
-  if (req.mode === 'video' && isVsr(req.model)) return runVsr(req, project, chat, push, status)
   // картинка или видео
   const params: Record<string, any> = { model: req.model.id, ...(req.params || {}) }
   if (req.text) params.prompt = req.text
@@ -487,32 +484,6 @@ function withPhotos(pid: string, chat: Chat | null): Chat | null {
   return chat
 }
 
-/** «Убрать текст с видео»: VSR на своём RunPod. */
-async function runVsr(req: SendRequest, project: Project, chat: Chat, push: (m: Message) => void, status: (s: string) => void) {
-  let stopped = false
-  active.set(chat.id, { projectId: project.id, stop: () => (stopped = true) })
-  try {
-    const key = secrets.get('app:runpod')
-    if (!key) throw new Error('RunPod не настроен: добавьте ключ в Настройки → RunPod')
-    const vid = req.attachments.find((a) => a.kind === 'video')
-    if (!vid) throw new Error('Прикрепите видео, с которого нужно убрать текст')
-    const s3raw = secrets.get('app:runpod-s3')
-    const root = store.expand(project.folder)
-    const p = req.vsr || { mode: 'sttn-auto' as const, areas: [] }
-    const r = await vsr.run({ key, s3: s3raw ? JSON.parse(s3raw) : null }, p, vid.path, join(root, 'generated'), status, () => stopped)
-    const mode = vsrMode(r.mode)
-    gallery.add({ path: r.path, source: 'video', prompt: req.text || 'Убрать текст с видео', model: `VSR · ${mode.name} (RunPod)`,
-      params: { ...p }, parent: gallery.ensure(vid.path, project.id).id, projectId: project.id, chatId: chat.id })
-    push({ role: 'assistant', _media: [r.path],
-      content: `Готово на RunPod (VSR, ${mode.name}${p.areas.length ? `, рамок: ${p.areas.length}` : ', текст найден автоматически'}) за ${r.seconds} с обработки${r.cold ? ' плюс запуск видеокарты' : ''} — сохранено в ${relative(root, r.path)}` })
-  } catch (e) {
-    push({ role: 'assistant', content: (e as Error).message, _error: true })
-  } finally {
-    active.delete(chat.id)
-    emit({ type: 'done', chatId: chat.id })
-  }
-}
-
 /** Действия с готовой картинкой: увеличить, убрать фон, изменить по описанию. */
 async function runOp(op: MediaOp, settings: Settings, chat: Chat, root: string, push: (m: Message) => void, status: (s: string) => void) {
   const api = venice()
@@ -572,12 +543,11 @@ function handlers() {
         errors.push(`${t}: ${(e as Error).message}`)
       }
     }))
-    out.video = [vsrModel(), ...out.video]
     out.errors = errors.join('; ')
     return out
   })
   h('balance', () => (loadSettings().api_key ? venice().balance().catch(() => null) : null))
-  h('video:quote', (_e, params) => (params?.model === VSR_MODEL_ID ? null : venice().videoQuote(params).catch(() => null)))
+  h('video:quote', (_e, params) => venice().videoQuote(params).catch(() => null))
 
   h('projects:list', () => store.userProjects())
   h('projects:default', () => store.defaultProject())
@@ -893,38 +863,6 @@ function handlers() {
   h('lora:items', (_e, id: string, ids: string[], patch) => lora.updateItems(id, ids, patch))
   h('lora:removeItems', (_e, id: string, ids: string[]) => lora.removeItems(id, ids))
   h('lora:open', (_e, id: string) => shell.openPath(lora.folderOf(id)))
-  // увеличение фото набора на RunPod: по 3 одновременно, прогресс — событием lora:progress
-  let upscaleStop = false
-  h('lora:upscale', async (_e, pid: string, ids: string[], mode: upscale.UpscaleMode) => {
-    const key = secrets.get('app:runpod')
-    if (!key) throw new Error('RunPod не настроен: Настройки → RunPod')
-    const cfg = { key, endpoint: await upscale.endpointFor(key) }
-    upscaleStop = false
-    const queue = [...ids]
-    let done = 0
-    const errors: string[] = []
-    const send = () => win && !win.isDestroyed() && win.webContents.send('lora:progress', { pid, op: 'upscale', done, total: ids.length, failed: errors.length })
-    send()
-    const worker = async () => {
-      for (let id = queue.shift(); id && !upscaleStop; id = queue.shift()) {
-        try {
-          const it = lora.get(pid).items.find((i) => i.id === id)
-          if (!it) continue
-          const src = it.upscaled ? join(lora.imagesDir(pid), it.upscaled.orig) : lora.itemPath(pid, it)
-          lora.setUpscaled(pid, id, await upscale.upscaleOne(cfg, src, mode, () => upscaleStop), mode)
-        } catch (e) {
-          errors.push((e as Error).message)
-        }
-        done++
-        send()
-      }
-    }
-    await Promise.all([worker(), worker(), worker()])
-    return { done: done - errors.length, failed: errors.length, error: errors[0], stopped: upscaleStop }
-  })
-  h('lora:upscaleStop', () => {
-    upscaleStop = true
-  })
   h('lora:revert', (_e, pid: string, id: string) => lora.revertUpscale(pid, id))
   // подписи для обучения: модель Venice со зрением, по 3 фото одновременно
   let captionStop = false
@@ -1048,7 +986,7 @@ function handlers() {
     access = access.trim()
     secret = secret.trim()
     if (!access || !secret) throw new Error('Нужны оба поля: Access key и Secret')
-    await vsr.checkS3(key, access, secret)
+    await s3.probe(await runpod.volumeS3(key, { access, secret }), 'comfylab/start.sh')
     secrets.set('app:runpod-s3', JSON.stringify({ access, secret }))
   })
   h('runpod:removeS3', () => secrets.remove('app:runpod-s3'))

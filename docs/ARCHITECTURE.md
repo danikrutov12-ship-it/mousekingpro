@@ -22,7 +22,6 @@ desktop/src/
      опасных действий, учёт стоимости;
    - `image` / `video` → `runMedia` (Venice: `main/images.ts`, `generateMedia` в `agent.ts`);
      действия над готовой картинкой (`MediaOp`: увеличить, убрать фон, правка, объединение) → `runOp`;
-   - `video` + модель `vsr-remove-text` → `runVsr` (`main/vsr.ts`), «Убрать текст с видео» на своём RunPod.
 3. Ход работы уходит в интерфейс событиями `run:event` (`RunEvent`: start, delta, message, status, output,
    approval, done). Сообщения сохраняются в JSON чата (`main/store.ts`).
 4. Остановка — `run:stop` → функция `stop` из карты `active` (по id чата).
@@ -73,7 +72,7 @@ desktop/src/
 | `loras.ts` | свои LoRA на диске RunPod: список с архитектурой, загрузка, удаление |
 | `faces.ts` | сравнение лиц на компьютере (SCRFD + ArcFace через onnxruntime-web), скачивание моделей, инструмент `compare_faces` |
 | `likeness.ts` | сходство для «Обучения LoRA»: проверка лиц в наборе, сходство пробных картинок по шагам |
-| `s3.ts`, `vsr.ts` | S3 RunPod с подписью SigV4; «Убрать текст с видео» |
+| `s3.ts` | S3 RunPod с подписью SigV4 (диск с моделями, LoRA и результатами лаборатории) |
 
 ## Интерфейс (`desktop/src/renderer/src`)
 

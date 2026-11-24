@@ -96,7 +96,7 @@ const api: Api = {
     list: call('lora:list'), get: call('lora:get'), create: call('lora:create'), update: call('lora:update'), remove: call('lora:remove'),
     pick: call('lora:pick'), addFiles: call('lora:addFiles'), addData: call('lora:addData'), importFolder: call('lora:importFolder'),
     items: call('lora:items'), removeItems: call('lora:removeItems'), open: call('lora:open'), readVideo: call('lora:readVideo'),
-    upscale: call('lora:upscale'), upscaleStop: call('lora:upscaleStop'), revert: call('lora:revert'),
+    revert: call('lora:revert'),
     caption: call('lora:caption'), captionStop: call('lora:captionStop'),
     faceStatus: call('faces:status'), faceDownload: call('faces:download'), faceCheck: call('lora:faceCheck'),
     onProgress: (cb: (p: { pid: string; op: 'upscale' | 'caption'; done: number; total: number; failed: number }) => void) => {

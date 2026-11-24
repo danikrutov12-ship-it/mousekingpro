@@ -12,10 +12,6 @@ import { Modal } from './Modal'
 
 const IMG = /\.(png|jpe?g|webp|bmp)$/i
 const VID = /\.(mp4|mov|webm|mkv|m4v)$/i
-const UPSCALE_MODES = [
-  { id: 'max' as const, name: 'Максимум — SeedVR2 7B', note: 'Восстанавливает резкость и мелкие детали (кожа, волосы, ткань), лучший вариант для кадров из видео. Иногда дорисовывает лишнее на почти чистых фото — проверяйте лицо в сравнении «было / стало».', sec: 35, usd: 0.009 },
-  { id: 'fast' as const, name: 'Быстро — 4x-UltraSharp', note: 'Просто увеличивает и подчёркивает резкость, ничего не выдумывает. Подходит для чётких, но мелких фото.', sec: 4, usd: 0.001 },
-]
 const UPSCALER: Record<string, string> = { max: 'SeedVR2', fast: 'UltraSharp' }
 const SOURCE: Record<string, string> = { photo: 'фото', import: 'импорт', video: 'видео', generated: 'сгенерировано' }
 /** Фото набора «выбивается», если сходство с остальными ниже этого (у одного человека обычно 0.65–0.85). */
@@ -137,7 +133,6 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
   const [videos, setVideos] = useState<string[]>([])
   const [busy, setBusy] = useState('')
   const [drag, setDrag] = useState(false)
-  const [upIds, setUpIds] = useState<string[] | null>(null)
   const [capIds, setCapIds] = useState<string[] | null>(null)
   const load = () => api.lora.get(id).then((r) => {
     setP(r.project)
@@ -184,7 +179,6 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
   const path = (it: LoraItem) => `${dir}/${it.file}`
   const included = p.items.filter((i) => !i.excluded)
   const problem = p.items.filter((i) => !i.excluded && issues.get(i.id)?.length)
-  const small = p.items.filter((i) => !i.excluded && issues.get(i.id)?.includes('small'))
   const nocap = included.filter((i) => !i.caption.trim())
   const faceOf = (it: LoraItem) => fc?.items[it.id]
   // лицо не найдено там, где оно должно быть (этап «Лицо»), несколько лиц, или фото не похоже на остальные
@@ -295,7 +289,6 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
             const v = await api.lora.pick('videos')
             if (v.length) setVideos(v)
           }}><Film size={15} />Кадры из видео</button>
-          {small.length > 0 && <button className="btn" title="Увеличить фото меньше 768 px на RunPod" onClick={() => setUpIds(ids(small))}><ArrowUpFromLine size={15} />Увеличить мелкие ({small.length})</button>}
           {included.length > 0 && <button className="btn" title="Подписи для обучения — модель Venice со зрением" onClick={() => setCapIds(ids(nocap.length ? nocap : included))}>
             <MessageSquareText size={15} />{nocap.length ? `Подписать (${nocap.length})` : 'Подписи заново'}</button>}
           {p.kind === 'character' && included.length > 1 && <button className="btn" title="Найти лицо на каждом фото и сравнить с остальными — бесплатно, на этом компьютере"
@@ -366,7 +359,6 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
               <option value="">Перенести в этап…</option>
               {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
-            <button className="btn" onClick={() => setUpIds(sel)}><ArrowUpFromLine size={15} />Увеличить</button>
             <button className="btn" onClick={() => setCapIds(sel)}><MessageSquareText size={15} />Подписать</button>
             <button className="btn" onClick={() => act(api.lora.items(id, sel, { excluded: true }))}><EyeOff size={15} />Исключить</button>
             <button className="btn" onClick={() => act(api.lora.items(id, sel, { excluded: false }))}><Eye size={15} />Вернуть</button>
@@ -390,12 +382,6 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
         }} />}
       {capIds && <CaptionDialog p={p} ids={capIds} onClose={() => {
         setCapIds(null)
-        setSel([])
-        load()
-        onChanged()
-      }} />}
-      {upIds && <UpscaleDialog pid={id} ids={upIds} onClose={() => {
-        setUpIds(null)
         setSel([])
         load()
         onChanged()
@@ -477,54 +463,6 @@ function ItemViewer({ p, dir, id, list, issues, stages, onOpen, onClose, onChang
             <button className="btn ghost danger" onClick={() => onRemove(it.id)}><Trash2 size={15} />Удалить</button>
           </div>
         </div>
-      </div>
-    </Modal>
-  )
-}
-
-function UpscaleDialog({ pid, ids, onClose }: { pid: string; ids: string[]; onClose(): void }) {
-  const [mode, setMode] = useState<'max' | 'fast'>('max')
-  const [prog, setProg] = useState<{ done: number; total: number; failed: number } | null>(null)
-  const [result, setResult] = useState<string>('')
-  useEffect(() => api.lora.onProgress((p) => p.pid === pid && p.op === 'upscale' && setProg(p)), [pid])
-  const m = UPSCALE_MODES.find((x) => x.id === mode)!
-  const running = !!prog && !result
-  const minutes = Math.max(1, Math.round((ids.length * m.sec) / 3 / 60 + (mode === 'max' ? 2 : 1)))
-  return (
-    <Modal open onClose={() => (running ? api.lora.upscaleStop() : onClose())} width={640} icon={<ArrowUpFromLine size={18} />}
-      title={`Увеличить фото: ${ids.length}`}
-      footer={result ? <button className="btn primary" onClick={onClose}><Check size={14} />Готово</button> : running ? (
-        <button className="btn" onClick={() => api.lora.upscaleStop()}><X size={14} />Остановить</button>
-      ) : <>
-        <button className="btn ghost" onClick={onClose}>Отмена</button>
-        <button className="btn primary" onClick={async () => {
-          setProg({ done: 0, total: ids.length, failed: 0 })
-          try {
-            const r = await api.lora.upscale(pid, ids, mode)
-            setResult(r.stopped ? `Остановлено. Увеличено: ${r.done}.` : `Увеличено: ${r.done}${r.failed ? `, не получилось: ${r.failed} — ${r.error}` : ''}.`)
-          } catch (e) {
-            setResult(errText(e))
-          }
-        }}><ArrowUpFromLine size={14} />Увеличить</button>
-      </>}>
-      <div className="lora-form">
-        {!prog && UPSCALE_MODES.map((x) => (
-          <button key={x.id} className={`lora-kind ${mode === x.id ? 'on' : ''}`} onClick={() => setMode(x.id)}><b>{x.name}</b><span>{x.note}</span></button>
-        ))}
-        {!prog && (
-          <div className="opt-hint">
-            Короткая сторона станет 1344 px. Исходники остаются — в просмотре фото их можно сравнить и вернуть.
-            Примерно {minutes} мин и ${(ids.length * m.usd).toFixed(2)} на RunPod{mode === 'max' ? ' (включая запуск видеокарты)' : ''}.
-          </div>
-        )}
-        {prog && (
-          <div className="lora-scan" style={{ padding: '24px 0' }}>
-            {!result && <Loader2 size={22} className="spin" />}
-            <div>{result || `Увеличиваю на RunPod… ${prog.done} из ${prog.total}${prog.failed ? ` (ошибок: ${prog.failed})` : ''}`}</div>
-            <div className="lora-bar"><span style={{ width: `${(prog.done / prog.total) * 100}%` }} /></div>
-            {!result && prog.done === 0 && <span className="sub">Первое фото дольше: RunPod включает видеокарту и загружает модель.</span>}
-          </div>
-        )}
       </div>
     </Modal>
   )

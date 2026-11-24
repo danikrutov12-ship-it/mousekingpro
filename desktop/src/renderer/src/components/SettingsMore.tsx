@@ -372,7 +372,7 @@ export function BackgroundSwitch({ settings }: { settings: Settings }) {
   )
 }
 
-/** S3-ключ RunPod: видео для «Убрать текст» идёт прямо на сетевой диск (через запрос — только до 10 МБ). */
+/** S3-ключ RunPod: доступ к сетевому диску (LoRA и результаты лаборатории). */
 function S3Block() {
   const [st, setSt] = useState<{ access: string } | null | undefined>(undefined)
   const [access, setAccess] = useState('')
@@ -385,9 +385,9 @@ function S3Block() {
   if (st === undefined) return null
   return (
     <>
-      <h3 style={{ marginTop: 26 }}>S3-ключ RunPod — для видео</h3>
+      <h3 style={{ marginTop: 26 }}>S3-ключ RunPod — для диска</h3>
       <div className="hint" style={{ marginBottom: 14, fontSize: 13, color: 'var(--text-2)' }}>
-        Нужен для «Убрать текст с видео»: видео загружается прямо на ваш сетевой диск, а не в запросе (там лимит 10 МБ). Без ключа — только ролики до 7 МБ.
+        Нужен ComfyUI-лаборатории: загрузка своих LoRA на сетевой диск, список воркфлоу и скачивание результатов.
       </div>
       {!st ? (
         <div className="field">
@@ -450,7 +450,7 @@ export function RunpodTab({ settings }: { settings: Settings }) {
     <>
       <h3>RunPod</h3>
       <div className="hint" style={{ marginBottom: 14, fontSize: 13, color: 'var(--text-2)' }}>
-        Свои видеокарты для ComfyUI-лаборатории, увеличения фото набора LoRA и «Убрать текст с видео». Видеокарта работает
+        Свои видеокарты для ComfyUI-лаборатории. Видеокарта работает
         только во время задачи и выключается сама; без задач платится только хранение моделей на диске.
       </div>
       {!st?.key ? (

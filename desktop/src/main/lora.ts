@@ -196,23 +196,6 @@ export function removeItems(pid: string, ids: string[]) {
 
 export const folderOf = (pid: string) => dirOf(pid)
 
-/** Заменить фото увеличенной версией; исходник остаётся в папке (upscaled.orig), его можно вернуть. */
-export function setUpscaled(pid: string, itemId: string, png: Buffer, mode: 'max' | 'fast') {
-  const p = get(pid)
-  const it = p.items.find((i) => i.id === itemId)
-  if (!it) throw new Error('Фото не найдено')
-  const img = nativeImage.createFromBuffer(png)
-  if (img.isEmpty()) throw new Error('RunPod вернул повреждённую картинку')
-  const orig = it.upscaled?.orig || it.file
-  if (it.upscaled) rmSync(itemPath(pid, it), { force: true })
-  const file = `${orig.replace(/\.[^.]+$/, '')}-up${mode === 'max' ? 'x' : 'f'}.png`
-  writeFileSync(join(imagesDir(pid), file), png)
-  const before = { w: it.upscaled?.w ?? it.w, h: it.upscaled?.h ?? it.h }
-  Object.assign(it, analyze(img), { file, upscaled: { orig, mode, ...before, at: Date.now() } })
-  return save(p)
-}
-
-/** Вернуть исходник вместо увеличенной версии. */
 export function revertUpscale(pid: string, itemId: string) {
   const p = get(pid)
   const it = p.items.find((i) => i.id === itemId)

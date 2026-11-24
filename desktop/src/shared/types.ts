@@ -24,8 +24,6 @@ export interface Settings {
   text_model: string
   image_model: string
   video_model: string
-  /** «Убрать текст с видео»: выбранный алгоритм VSR */
-  vsr_mode?: string
   /** ComfyUI-лаборатория: видеокарта и автовыключение */
   comfylab?: { mode?: 'max' | 'eco'; idleMin?: number; maxHours?: number }
   temperature: number
@@ -262,7 +260,6 @@ export interface SendRequest {
   op?: MediaOp // действие с картинкой: увеличить, убрать фон, изменить
   memory?: boolean // использовать память в этом чате (для нового чата)
   refPaths?: string[] // фото набора референсов для reference-to-video
-  vsr?: import('./vsr').VsrParams // «Убрать текст с видео» (VSR на RunPod)
 }
 
 // События запуска агента/генерации, которые основной процесс шлёт в интерфейс
@@ -384,7 +381,7 @@ export interface Api {
     spend(): Promise<RunpodSpendInfo | null>
     setKey(key: string): Promise<void>
     removeKey(): Promise<void>
-    /** S3-ключ RunPod (для видео в «Убрать текст»): null — не сохранён */
+    /** S3-ключ RunPod (диск с LoRA и результатами лаборатории): null — не сохранён */
     s3(): Promise<{ access: string } | null>
     setS3(access: string, secret: string): Promise<void>
     removeS3(): Promise<void>
@@ -434,9 +431,6 @@ export interface Api {
     removeItems(id: string, ids: string[]): Promise<import('./lora').LoraProject>
     open(id: string): Promise<string>
     readVideo(path: string): Promise<Uint8Array>
-    /** увеличить фото на RunPod: max — SeedVR2 7B, fast — 4x-UltraSharp */
-    upscale(id: string, ids: string[], mode: 'max' | 'fast'): Promise<{ done: number; failed: number; error?: string; stopped: boolean }>
-    upscaleStop(): Promise<void>
     revert(id: string, itemId: string): Promise<import('./lora').LoraProject>
     /** подписи для обучения моделью Venice со зрением */
     caption(id: string, ids: string[]): Promise<{ done: number; failed: number; error?: string; stopped: boolean; cost: number; model: string }>

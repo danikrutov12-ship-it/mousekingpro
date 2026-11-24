@@ -31,12 +31,9 @@ import { ICON, installDesktopEntry } from './install'
 import { isWin, which } from './platform'
 import * as updater from './updater'
 import { isReferenceModel, MAX_REFERENCE_IMAGES } from '@shared/video'
-import { isWavespeed, PRO_MODELS, proModel } from '@shared/runpod'
 import * as runpod from './runpod'
-import * as wavespeed from './wavespeed'
 import * as vsr from './vsr'
 import * as lora from './lora'
-import * as train from './train'
 import * as faces from './faces'
 import * as likeness from './likeness'
 import * as loras from './loras'
@@ -273,7 +270,7 @@ async function send(req: SendRequest) {
   }
 
   // сообщение пользователя
-  const label = { text: 'Текст', image: 'Изображение', video: 'Видео', pro: 'Картинка Pro' }[req.mode as Mode]
+  const label = { text: 'Текст', image: 'Изображение', video: 'Видео' }[req.mode as Mode]
   let user: Message
   if (req.mode === 'text') {
     const n = attachments.notes(req.attachments, !!req.model.vision)
@@ -408,7 +405,6 @@ async function runMedia(req: SendRequest, settings: Settings, project: Project, 
     return
   }
   if (req.op) return runOp(req.op, settings, chat, root, push, status)
-  if (req.mode === 'pro') return runPro(req, settings, project, chat, push, status)
   if (req.mode === 'video' && isVsr(req.model)) return runVsr(req, project, chat, push, status)
   // картинка или видео
   const params: Record<string, any> = { model: req.model.id, ...(req.params || {}) }
@@ -491,48 +487,13 @@ function withPhotos(pid: string, chat: Chat | null): Chat | null {
   return chat
 }
 
-/** «Картинка Pro»: свой RunPod Serverless с ComfyUI. */
-async function runPro(req: SendRequest, settings: Settings, project: Project, chat: Chat, push: (m: Message) => void, status: (s: string) => void) {
-  const key = secrets.get('app:runpod')
-  const endpoint = settings.runpod_endpoint
-  let stopped = false
-  active.set(chat.id, { projectId: project.id, stop: () => (stopped = true) })
-  try {
-    const p = { ...req.pro!, model: req.model.id, prompt: req.text }
-    const m = proModel(p.model)
-    const photos = req.attachments.filter((a) => a.kind === 'image').map((a) => a.path)
-    const root = store.expand(project.folder)
-    let r: runpod.ProResult
-    if (isWavespeed(m)) {
-      const wsKey = secrets.get('app:wavespeed')
-      if (!wsKey) throw new Error('WaveSpeed не настроен: добавьте ключ в Настройки → RunPod / WaveSpeed')
-      r = await wavespeed.generate(wsKey, p, photos, join(root, 'generated'), status, () => stopped)
-    } else {
-      if (!key || !endpoint) throw new Error('RunPod не настроен: добавьте ключ и ID эндпоинта в Настройки → RunPod / WaveSpeed')
-      r = await runpod.generate({ key, endpoint }, p, photos, join(root, 'generated'), status, () => stopped)
-    }
-    const parent = photos[0] ? gallery.ensure(photos[0], project.id).id : undefined
-    for (const path of r.paths) {
-      gallery.add({ path, source: photos.length ? (m.kind === 'edit' ? 'edit' : 'local') : 'generate', prompt: req.text, model: `${m.name} (${isWavespeed(m) ? 'WaveSpeed' : 'RunPod'})`,
-        params: { ...p, prompt: undefined }, seed: p.seed, parent, projectId: project.id, chatId: chat.id })
-    }
-    push({ role: 'assistant', _media: r.paths,
-      content: `Готово на ${isWavespeed(m) ? 'WaveSpeed' : 'RunPod'} (${m.name}) за ${r.seconds} с${r.cold ? ', включая запуск видеокарты' : ''}${r.kept != null ? ` · из генерации взято ${Math.round(r.kept * 100)}% кадра, остальное — исходное фото` : ''}${r.faces != null ? (r.faces ? ` · уточнено лиц: ${r.faces}` : ' · лица уточнять не понадобилось') : ''} — сохранено в ` + r.paths.map((x) => relative(root, x)).join(', ') })
-  } catch (e) {
-    push({ role: 'assistant', content: (e as Error).message, _error: true })
-  } finally {
-    active.delete(chat.id)
-    emit({ type: 'done', chatId: chat.id })
-  }
-}
-
 /** «Убрать текст с видео»: VSR на своём RunPod. */
 async function runVsr(req: SendRequest, project: Project, chat: Chat, push: (m: Message) => void, status: (s: string) => void) {
   let stopped = false
   active.set(chat.id, { projectId: project.id, stop: () => (stopped = true) })
   try {
     const key = secrets.get('app:runpod')
-    if (!key) throw new Error('RunPod не настроен: добавьте ключ в Настройки → RunPod / WaveSpeed')
+    if (!key) throw new Error('RunPod не настроен: добавьте ключ в Настройки → RunPod')
     const vid = req.attachments.find((a) => a.kind === 'video')
     if (!vid) throw new Error('Прикрепите видео, с которого нужно убрать текст')
     const s3raw = secrets.get('app:runpod-s3')
@@ -551,11 +512,6 @@ async function runVsr(req: SendRequest, project: Project, chat: Chat, push: (m: 
     emit({ type: 'done', chatId: chat.id })
   }
 }
-
-const proModels = (): Model[] => PRO_MODELS.map((m) => ({
-  id: m.id, type: 'pro', name: m.name, description: m.note, uncensored: true, tools: false, vision: false, reasoning: false, web_search: false,
-  context: null, constraints: { family: m.family, kind: m.kind, maxRefs: m.maxRefs, fast: !!m.fast, lora: m.lora }, pricing: {},
-}))
 
 /** Действия с готовой картинкой: увеличить, убрать фон, изменить по описанию. */
 async function runOp(op: MediaOp, settings: Settings, chat: Chat, root: string, push: (m: Message) => void, status: (s: string) => void) {
@@ -580,27 +536,14 @@ async function runOp(op: MediaOp, settings: Settings, chat: Chat, root: string, 
   }
 }
 
-// ================================================================ обучение LoRA
+// ================================================================ RunPod
 
-function trainKeys(): train.TrainKeys {
+/** Ключи RunPod: основной и S3 (для сетевого диска с моделями и LoRA). */
+function runpodKeys() {
   const key = secrets.get('app:runpod')
-  if (!key) throw new Error('RunPod не настроен: Настройки → RunPod / WaveSpeed')
+  if (!key) throw new Error('RunPod не настроен: Настройки → RunPod')
   const s3raw = secrets.get('app:runpod-s3')
-  return { key, s3: s3raw ? JSON.parse(s3raw) : null, endpoint: loadSettings().runpod_endpoint }
-}
-
-/** Следить за обучением в фоне; интерфейс узнаёт об изменениях событием lora:train. */
-function watchTraining(pid: string, tid: string) {
-  const notify = () => win && !win.isDestroyed() && win.webContents.send('lora:train', { pid, tid })
-  train.watch(trainKeys(), pid, tid, notify).catch((e) => console.error('lora train watch', e))
-}
-
-/** После запуска программы — продолжить слежение за незаконченными обучениями. */
-function resumeTrainings() {
-  if (!secrets.get('app:runpod')) return
-  for (const s of lora.list()) {
-    for (const t of lora.get(s.id).trainings || []) if (t.status === 'starting' || t.status === 'running') watchTraining(s.id, t.id)
-  }
+  return { key, s3: s3raw ? (JSON.parse(s3raw) as { access: string; secret: string }) : null }
 }
 
 // ================================================================ IPC
@@ -618,7 +561,7 @@ function handlers() {
     return s
   })
   h('models', async () => {
-    const out: any = { text: [], image: [], video: [], pro: proModels(), errors: ''  }
+    const out: any = { text: [], image: [], video: [], errors: '' }
     const errors: string[] = []
     if (!loadSettings().api_key) return { ...out, errors: 'Нет API-ключа' }
     const api = venice()
@@ -922,20 +865,15 @@ function handlers() {
   })
   h('runpod:status', async () => {
     const key = secrets.get('app:runpod')
-    const endpoint = loadSettings().runpod_endpoint
-    if (!key) return { key: false, endpoint, balance: null, health: null }
-    const [bal, hl] = await Promise.all([
-      runpod.balance(key).catch(() => null),
-      endpoint ? runpod.health({ key, endpoint }).then((h) => ({ ok: h })).catch((e) => ({ err: (e as Error).message })) : Promise.resolve({ ok: null }),
-    ])
-    return { key: true, endpoint, balance: bal, health: 'ok' in hl ? hl.ok : null, error: 'err' in hl ? hl.err : undefined }
+    if (!key) return { key: false, balance: null }
+    return { key: true, balance: await runpod.balance(key).catch(() => null) }
   })
   h('runpod:setKey', async (_e, key: string) => {
     if ((await runpod.balance(key.trim())) === null) throw new Error('Ключ RunPod не подошёл')
     secrets.set('app:runpod', key.trim())
   })
   h('runpod:removeKey', () => secrets.remove('app:runpod'))
-  // ---------------------------------------------------------------- обучение LoRA
+  // ---------------------------------------------------------------- набор для LoRA
   h('lora:list', () => lora.list())
   h('lora:get', (_e, id: string) => ({ project: lora.get(id), dir: lora.imagesDir(id) }))
   h('lora:create', (_e, name: string, kind, trigger: string) => lora.create(name, kind, trigger))
@@ -959,8 +897,8 @@ function handlers() {
   let upscaleStop = false
   h('lora:upscale', async (_e, pid: string, ids: string[], mode: upscale.UpscaleMode) => {
     const key = secrets.get('app:runpod')
-    if (!key) throw new Error('RunPod не настроен: Настройки → RunPod / WaveSpeed')
-    const cfg = { key, endpoint: await upscale.endpointFor(key, mode, loadSettings().runpod_endpoint) }
+    if (!key) throw new Error('RunPod не настроен: Настройки → RunPod')
+    const cfg = { key, endpoint: await upscale.endpointFor(key) }
     upscaleStop = false
     const queue = [...ids]
     let done = 0
@@ -1024,55 +962,37 @@ function handlers() {
   h('lora:captionStop', () => {
     captionStop = true
   })
-  // обучение на RunPod (main/train.ts)
-  h('lora:quote', (_e, base, preset, cloud, images: number) => train.quote(trainKeys().key, base, preset, cloud, images))
-  h('lora:train', async (_e, pid: string, opts: train.StartOpts) => {
-    const keys = trainKeys()
-    const t = await train.start(keys, pid, opts, (text) => win && !win.isDestroyed() && win.webContents.send('lora:train', { pid, text }))
-    watchTraining(pid, t.id)
-    return t
-  })
-  h('lora:trainStop', (_e, pid: string, tid: string) => train.stop(trainKeys(), pid, tid))
-  h('lora:trainChoose', (_e, pid: string, tid: string, step: number) => train.choose(trainKeys(), pid, tid, step))
-  h('lora:trainRemove', (_e, pid: string, tid: string) => train.removeRun(trainKeys(), pid, tid))
-  // открыт проект — продолжить слежение за его незаконченными обучениями (повторный вызов безопасен)
-  h('lora:resume', (_e, pid: string) => {
-    if (!secrets.get('app:runpod')) return
-    for (const t of lora.get(pid).trainings || []) if (t.status === 'starting' || t.status === 'running') watchTraining(pid, t.id)
-  })
-  h('lora:trainDir', (_e, pid: string, tid: string) => lora.trainingDir(pid, tid))
-  h('lora:trainOpen', (_e, pid: string, tid: string) => shell.openPath(lora.trainingDir(pid, tid)))
   // свои LoRA на диске RunPod (main/loras.ts): список для выбора, загрузка с компьютера, удаление
   let loraBucket: { key: string; cfg: Promise<import('./s3').S3Cfg> } | null = null
   const bucket = () => {
-    const k = trainKeys()
-    const sig = JSON.stringify([k.key, k.s3, k.endpoint])
-    if (!loraBucket || loraBucket.key !== sig) loraBucket = { key: sig, cfg: train.bucketOf(k) }
+    const k = runpodKeys()
+    const sig = JSON.stringify([k.key, k.s3])
+    if (!loraBucket || loraBucket.key !== sig) loraBucket = { key: sig, cfg: runpod.volumeS3(k.key, k.s3) }
     loraBucket.cfg.catch(() => (loraBucket = null))
     return loraBucket.cfg
   }
-  h('pro:loras', async (_e, force?: boolean) => {
+  h('loras:list', async (_e, force?: boolean) => {
     if (!secrets.get('app:runpod') || !secrets.get('app:runpod-s3')) return { files: [], need: 's3' as const }
     return { files: await loras.list(await bucket(), !!force) }
   })
   let loraUploadStop = false
-  h('pro:loraUpload', async () => {
-    const r = await dialog.showOpenDialog(win!, { title: 'LoRA для «Картинки Pro»', properties: ['openFile', 'multiSelections'], filters: [{ name: 'LoRA', extensions: ['safetensors'] }] })
+  h('loras:upload', async () => {
+    const r = await dialog.showOpenDialog(win!, { title: 'LoRA для ComfyUI-лаборатории', properties: ['openFile', 'multiSelections'], filters: [{ name: 'LoRA', extensions: ['safetensors'] }] })
     if (r.canceled || !r.filePaths.length) return []
     const cfg = await bucket()
     loraUploadStop = false
     const done: { name: string; arch: string | null }[] = []
     for (const f of r.filePaths) {
       const name = basename(f)
-      const res = await loras.upload(cfg, f, (d, t) => win && !win.isDestroyed() && win.webContents.send('pro:loraProgress', { name, done: d, total: t }), () => loraUploadStop)
+      const res = await loras.upload(cfg, f, (d, t) => win && !win.isDestroyed() && win.webContents.send('loras:progress', { name, done: d, total: t }), () => loraUploadStop)
       done.push(res)
     }
     return done
   })
-  h('pro:loraUploadStop', () => {
+  h('loras:uploadStop', () => {
     loraUploadStop = true
   })
-  h('pro:loraRemove', async (_e, name: string) => loras.remove(await bucket(), name))
+  h('loras:remove', async (_e, name: string) => loras.remove(await bucket(), name))
   // ComfyUI-лаборатория (main/comfylab.ts)
   const labKey = () => {
     const k = secrets.get('app:runpod')
@@ -1112,7 +1032,6 @@ function handlers() {
   h('faces:status', () => ({ ready: faces.ready(), mb: faces.MODELS_MB }))
   h('faces:download', (_e, pid: string) => faces.ensureModels((pct) => faceProgress(pid, 'facesDl')(pct, 100)))
   h('lora:faceCheck', (_e, pid: string) => likeness.checkDataset(pid, faceProgress(pid, 'faces')))
-  h('lora:likeness', (_e, pid: string, tid: string) => likeness.trainingLikeness(pid, tid, faceProgress(pid, 'faces')))
   /** байты видео для отбора кадров: в интерфейсе оно открывается как blob — так canvas может читать пиксели */
   h('lora:readVideo', (_e, path: string) => {
     if (!lora.VIDEO_EXT.has(extname(path).toLowerCase())) throw new Error('Это не видео')
@@ -1147,16 +1066,6 @@ function handlers() {
     const images = gallery.list().filter((i) => i.created >= from && i.model?.endsWith('(RunPod)')).length
     return { ...r, images }
   })
-  h('wavespeed:status', async () => {
-    const key = secrets.get('app:wavespeed')
-    return { key: !!key, balance: key ? await wavespeed.balance(key) : null }
-  })
-  h('wavespeed:setKey', async (_e, key: string) => {
-    if ((await wavespeed.balance(key.trim())) === null) throw new Error('Ключ WaveSpeed не подошёл')
-    secrets.set('app:wavespeed', key.trim())
-  })
-  h('wavespeed:removeKey', () => secrets.remove('app:wavespeed'))
-
   h('telegram:unlink', () => {
     telegram.stop()
     secrets.remove('app:telegram')
@@ -1658,7 +1567,6 @@ app.whenReady().then(() => {
   if (secrets.get('app:telegram')) startTelegram()
   if (!process.env.VA_SHOT || process.env.VA_FIREFOX) firefox.start(() => win && !win.isDestroyed() && win.webContents.send('firefox:changed', firefox.status()))
   scheduler.start(() => loadSettings().schedules || [], runSchedule)
-  if (!process.env.VA_SHOT) resumeTrainings()
   // CI: проверка, что движок сравнения лиц (WebAssembly) запускается в собранной программе — результат в VA_SHOT/facetest.txt
   if (process.env.VA_SHOT && process.env.VA_FACETEST) {
     const icon = app.isPackaged ? join(process.resourcesPath, 'icon.png') : resolve(__dirname, '../../build/icon.png')

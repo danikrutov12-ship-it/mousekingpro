@@ -22,7 +22,6 @@ desktop/src/
      опасных действий, учёт стоимости;
    - `image` / `video` → `runMedia` (Venice: `main/images.ts`, `generateMedia` в `agent.ts`);
      действия над готовой картинкой (`MediaOp`: увеличить, убрать фон, правка, объединение) → `runOp`;
-   - `pro` → `runPro` → RunPod (`main/runpod.ts`) или WaveSpeed (`main/wavespeed.ts`), см. RUNPOD.md;
    - `video` + модель `vsr-remove-text` → `runVsr` (`main/vsr.ts`), «Убрать текст с видео» на своём RunPod.
 3. Ход работы уходит в интерфейс событиями `run:event` (`RunEvent`: start, delta, message, status, output,
    approval, done). Сообщения сохраняются в JSON чата (`main/store.ts`).
@@ -35,10 +34,9 @@ desktop/src/
 | Чат | `text` | агент с инструментами | `agent.ts`, `tools.ts` |
 | Картинка | `image` | генерация Venice; с прикреплёнными фото — правка (`edit`/`combine`) | `images.ts`, `venice.ts` |
 | Видео | `video` | видео Venice: text→video, image→video, reference→video, video→video | `venice.ts`, `shared/video.ts` |
-| Картинка Pro | `pro` | свои модели на RunPod (ComfyUI) и Qwen Image 3 Pro на WaveSpeed | `runpod.ts`, `workflows.ts`, `blend.ts`, `wavespeed.ts`, `shared/runpod.ts` |
 
-Список моделей приходит из IPC `models`: Venice (`text`, `image`, `video`) + каталог «Картинки Pro» из
-`shared/runpod.ts` (`PRO_MODELS`) в поле `pro`.
+Список моделей приходит из IPC `models`: Venice (`text`, `image`, `video`). Свои модели на RunPod — только
+в ComfyUI-лаборатории (раздел «ComfyUI», `comfylab.ts`), не в режимах чата.
 
 ## Модули главного процесса (`desktop/src/main`)
 
@@ -52,7 +50,7 @@ desktop/src/
 | `gallery.ts` | реестр картинок/видео: источник, промпт, модель, родительская версия |
 | `store.ts` | проекты и чаты в JSON (формат совместим с legacy-qt) |
 | `config.ts` | настройки (`settings.json`), путь к данным `APP_DIR` |
-| `secrets.ts` | секреты через `safeStorage` (ключи RunPod/WaveSpeed/S3, пароли серверов, токены) |
+| `secrets.ts` | секреты через `safeStorage` (ключи RunPod/S3, пароли серверов, токены) |
 | `attachments.ts` | вложения: копия в папку проекта (`uploads/`), архивы, текст для модели |
 | `browser.ts` | скрытое окно Chromium агента со своим профилем |
 | `firefox.ts` | связь с Firefox пользователя через расширение (`desktop/firefox-extension`, подпись — `firefox-sign.sh`) |
@@ -69,10 +67,8 @@ desktop/src/
 | `updater.ts` | автообновление из GitHub-релизов |
 | `install.ts` | пункт в меню приложений Linux |
 | `platform.ts` | различия Windows/Linux |
-| `runpod.ts` | клиент RunPod Serverless, генерация «Картинки Pro», `keepSource`, `account()` — эндпоинты и диски через GraphQL |
-| `workflows.ts` | графы ComfyUI (формат API) для каждой модели; без Electron — проверяется обычным Node |
+| `runpod.ts` | клиент RunPod: Serverless (`call`, `endpointByName`), GraphQL (`gql`, `account`), диск с моделями (`volumeS3`), расходы |
 | `blend.ts` | «Сохранять исходник»: совмещение генерации с исходным фото, перенос только изменённого |
-| `wavespeed.ts` | Qwen Image 3 Pro / Pro Edit через WaveSpeedAI |
 | `comfylab.ts` | ComfyUI-лаборатория: под RunPod с полным ComfyUI на сетевом диске (worker/comfylab), запуск/остановка, состояние, результаты |
 | `loras.ts` | свои LoRA на диске RunPod: список с архитектурой, загрузка, удаление |
 | `faces.ts` | сравнение лиц на компьютере (SCRFD + ArcFace через onnxruntime-web), скачивание моделей, инструмент `compare_faces` |
@@ -87,7 +83,7 @@ desktop/src/
 - `lib/api.ts` — `window.api` из preload. Тип `Api` — в `shared/types.ts`; новые вызовы добавляются в три места:
   обработчик в `main/index.ts`, строка в `preload/index.ts`, тип в `Api`.
 - Компоненты (`components/`): `Composer` (поле ввода, режимы, параметры), `Thread` (лента сообщений),
-  `ModelPicker`, `MediaOptions` (параметры Venice), `ProOptions` (параметры «Картинки Pro»), `Gallery`,
+  `ModelPicker`, `MediaOptions` (параметры Venice), `Gallery`,
   `ImageEditor`, `MaskEditor`, `Batch`, `Compare`, `SidePanel`/`Workbench` (терминал, файлы, предпросмотр),
   `Dialogs` + `SettingsMore` + `SettingsExtra` (настройки), `RunpodSpend`, `UpdateBanner`.
 

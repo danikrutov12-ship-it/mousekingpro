@@ -1,6 +1,6 @@
 // Увеличение фото для наборов LoRA на своём RunPod (ComfyUI):
 //  «Максимум» — SeedVR2 7B fp16 на эндпоинте mouse-king-upscale (узел и модели — на сетевом диске, worker/upscale);
-//  «Быстро»   — 4x-UltraSharp на основном эндпоинте «Картинки Pro».
+//  «Быстро»   — 4x-UltraSharp на том же эндпоинте.
 // Цель — короткая сторона 1344 px (чуть больше максимального разрешения обучения 1328), длинная — не больше 2048.
 import { nativeImage } from 'electron'
 import { call, endpointByName, type RunpodCfg } from './runpod'
@@ -47,12 +47,8 @@ function workflow(mode: UpscaleMode, w: number, h: number): Record<string, unkno
   }
 }
 
-/** Эндпоинт для режима: «Максимум» — свой (по имени), «Быстро» — основной «Картинки Pro». */
-export async function endpointFor(key: string, mode: UpscaleMode, mainEndpoint: string): Promise<string> {
-  if (mode === 'fast') {
-    if (!mainEndpoint) throw new Error('Не указан эндпоинт RunPod «Картинки Pro» (Настройки → RunPod)')
-    return mainEndpoint
-  }
+/** Эндпоинт апскейла (по имени): оба режима — «Максимум» (SeedVR2) и «Быстро» (4x-UltraSharp) — на нём. */
+export async function endpointFor(key: string): Promise<string> {
   const id = await endpointByName(key, UPSCALE_ENDPOINT).catch(() => null)
   if (!id) throw new Error(`В аккаунте RunPod нет эндпоинта ${UPSCALE_ENDPOINT}`)
   return id

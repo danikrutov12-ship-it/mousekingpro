@@ -4,7 +4,6 @@ import { api } from './api'
 import { get, set, type Artifact, type PanelTab } from './store'
 import { baseName, fileUrl, videoDuration } from './format'
 import { aspectForPhoto, isReferenceModel, photoProblem, photoSibling } from '@shared/video'
-import { canFaceFix, isWavespeed, proModel } from '@shared/runpod'
 import { isVsr, VSR_MAX_SECONDS, vsrAreasFor, vsrMode } from '@shared/vsr'
 
 let toastId = 0
@@ -159,37 +158,6 @@ export async function send(text: string, attachments: Attachment[], params?: Rec
       return send(text, attachments, undefined, { ...extra, op, mode: 'image', model: modelFor('image') })
     }
   }
-  if (mode === 'pro') {
-    const s = get().settings!
-    if (!s.runpod_endpoint && !isWavespeed(proModel(model.id))) {
-      toast('Подключите RunPod: Настройки → RunPod', 'error')
-      set({ settingsOpen: true })
-      return false
-    }
-    const m = proModel(model.id)
-    const photos = attachments.filter((a) => a.kind === 'image').length
-    if (m.kind === 'edit' && !photos) {
-      toast(`${m.name} правит фото — прикрепите хотя бы одно`, 'error')
-      return false
-    }
-    if (!text) {
-      toast(photos ? 'Напишите, что сделать с фото' : 'Опишите картинку', 'error')
-      return false
-    }
-    const o = s.pro_opts || {}
-    const fast = !!(m.fast && o.fast)
-    const negative = get().proNegative.trim()
-    if (negative && !m.negative(fast)) toast(`${m.name}${fast ? ' в быстром режиме' : ''} не учитывает негатив — отправляю без него`, 'ok')
-    extra = { ...extra, pro: {
-      model: m.id, prompt: text, fast, negative: m.negative(fast) ? negative : undefined,
-      strength: o.strengths?.[m.id] ?? (m.strength ?? o.strength), aspect: o.aspect as any,
-      upscale: !isWavespeed(m) && o.upscale, hires: isWavespeed(m) ? !!o.hires : m.kind === 'edit' && (o.hires ?? true),
-      detail: !isWavespeed(m) && m.family !== 'zimage' && m.family !== 'krea2' && (o.detail ?? m.kind === 'edit'),
-      keep: m.kind === 'edit' ? o.keep !== false : undefined, loras: (o.loras || []).filter((l) => l.name && m.lora).slice(0, m.maxLoras ?? 3),
-      faceFix: canFaceFix(m) && !!o.faceFix,
-    } }
-    params = undefined
-  }
   if (mode === 'image' && !text && !extra.op) {
     toast('Опишите изображение', 'error')
     return false
@@ -200,8 +168,8 @@ export async function send(text: string, attachments: Attachment[], params?: Rec
       toast('Прикрепите видео, с которого нужно убрать текст', 'error')
       return false
     }
-    if (!get().settings?.runpod_endpoint && !(await api.runpod.status().then((s) => s.key).catch(() => false))) {
-      toast('Подключите RunPod: Настройки → RunPod / WaveSpeed', 'error')
+    if (!(await api.runpod.status().then((s) => s.key).catch(() => false))) {
+      toast('Подключите RunPod: Настройки → RunPod', 'error')
       set({ settingsOpen: true })
       return false
     }

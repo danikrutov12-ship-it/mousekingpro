@@ -1,4 +1,4 @@
-// Расходы своего RunPod: коротко — над параметрами «Картинки Pro», подробно — в Настройки → RunPod.
+// Расходы своего RunPod (Настройки → RunPod).
 import { Wallet } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { RunpodSpendInfo } from '@shared/types'
@@ -7,7 +7,7 @@ import { api } from '../lib/api'
 const $ = (n: number) => `$${n < 10 ? n.toFixed(2) : n.toFixed(1)}`
 const mins = (sec: number) => (sec < 90 ? `${Math.round(sec)} с` : `${Math.round(sec / 60)} мин`)
 
-// общий кэш на минуту: панель «Картинки Pro» открывается часто, а биллинг RunPod обновляется не мгновенно
+// общий кэш на минуту: биллинг RunPod обновляется не мгновенно
 let cache: { at: number; data: RunpodSpendInfo | null } | null = null
 let pending: Promise<RunpodSpendInfo | null> | null = null
 function load(force = false): Promise<RunpodSpendInfo | null> {

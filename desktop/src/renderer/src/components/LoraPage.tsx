@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowUpFromLine, Brain, Loader2, RotateCcw, Check, ChevronLeft, ChevronRight, CheckSquare, Eye, EyeOff, Film, FolderInput, GraduationCap, FolderOpen, ImagePlus, MessageSquareText, Plus, ScanFace, ShieldCheck, Trash2, X } from 'lucide-react'
+import { AlertTriangle, ArrowUpFromLine, Brain, Loader2, RotateCcw, Check, ChevronLeft, ChevronRight, CheckSquare, Eye, EyeOff, Film, FolderInput, FolderOpen, ImagePlus, MessageSquareText, Plus, ScanFace, ShieldCheck, Trash2, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
 import { ISSUE_TEXT, issuesOf, KINDS, MIN_SIDE, stagesFor, type LoraFaceCheck, type LoraIssue, type LoraItem, type LoraKind, type LoraProject, type LoraStage, type LoraSummary } from '@shared/lora'
@@ -7,7 +7,7 @@ import { api } from '../lib/api'
 import { fileUrl } from '../lib/format'
 import { Header } from './ChatPage'
 import { LoraFrames } from './LoraFrames'
-import { ensureFaceModels, simClass, TrainDialog, TrainRuns } from './LoraTrain'
+import { ensureFaceModels, simClass } from './LoraFaces'
 import { Modal } from './Modal'
 
 const IMG = /\.(png|jpe?g|webp|bmp)$/i
@@ -29,7 +29,7 @@ function triggerFrom(name: string) {
   return (base || 'person') + 'xz'
 }
 
-/** «Обучение LoRA»: проекты слева, набор выбранного проекта справа. */
+/** «Набор для LoRA»: проекты слева, набор выбранного проекта справа. */
 export function LoraPage() {
   const [list, setList] = useState<LoraSummary[]>([])
   const [cur, setCur] = useState<string | null>(null)
@@ -60,7 +60,7 @@ export function LoraPage() {
             setCur(null)
             reload()
           }} /> : (
-            <div className="empty-state"><div className="big"><Brain size={30} /></div><h3>Обучение LoRA</h3>
+            <div className="empty-state"><div className="big"><Brain size={30} /></div><h3>Набор для LoRA</h3>
               <p>Соберите набор фото персонажа по этапам — лицо, тело, приметы, разнообразие — или загрузите готовую папку.<br />Программа проверит качество кадров и подскажет, чего не хватает.</p>
               <button className="btn primary" onClick={() => setCreating(true)}><Plus size={15} />Новый проект</button></div>
           )}
@@ -139,17 +139,12 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
   const [drag, setDrag] = useState(false)
   const [upIds, setUpIds] = useState<string[] | null>(null)
   const [capIds, setCapIds] = useState<string[] | null>(null)
-  const [training, setTraining] = useState(false)
   const load = () => api.lora.get(id).then((r) => {
     setP(r.project)
     setDir(r.dir)
   })
   useEffect(() => {
     load()
-  }, [id])
-  useEffect(() => api.lora.onTrain((x) => x.pid === id && x.tid && load()), [id])
-  useEffect(() => {
-    api.lora.resume(id)
   }, [id])
   // проверка лиц: если модели уже скачаны — сама (по кэшу это быстро), иначе по кнопке
   const checkFaces = async (ask: boolean) => {
@@ -254,7 +249,6 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
             onBlur={() => act(api.lora.update(id, { trigger: p.trigger }))} />
         </label>
         <span style={{ flex: 1 }} />
-        <button className="btn primary" onClick={() => setTraining(true)}><GraduationCap size={15} />Обучить</button>
         <button className="icon-btn" title="Открыть папку проекта" onClick={() => api.lora.open(id)}><FolderOpen size={17} /></button>
         <button className="icon-btn" title="Удалить проект" onClick={async () => {
           if (!confirm(`Удалить проект «${p.name}» вместе со всеми его фото? Исходные файлы на диске не затрагиваются.`)) return
@@ -313,7 +307,6 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
         </div>
       </div>
 
-      <TrainRuns p={p} onChanged={load} />
       {busy && <div className="opt-hint" style={{ margin: '6px 0' }}>{busy}</div>}
       {fc && p.kind === 'character' && sims.length > 0 && (tab === 'all' || tab === 'faces') && (
         <div className="opt-hint" style={{ margin: '6px 0' }}>
@@ -395,13 +388,6 @@ function LoraWorkspace({ id, onChanged, onDeleted }: { id: string; onChanged(): 
           await act(api.lora.removeItems(id, [it]))
           setOpen(shown[i + 1]?.id || shown[i - 1]?.id || null)
         }} />}
-      {training && <TrainDialog p={p} onClose={() => {
-        setTraining(false)
-        load()
-      }} onCaption={() => {
-        setTraining(false)
-        setCapIds(ids(nocap))
-      }} />}
       {capIds && <CaptionDialog p={p} ids={capIds} onClose={() => {
         setCapIds(null)
         setSel([])

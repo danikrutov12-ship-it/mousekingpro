@@ -66,13 +66,12 @@ const api: Api = {
       ipcRenderer.on('lab:progress', fn)
       return () => ipcRenderer.removeListener('lab:progress', fn)
     },
-    loras: call('pro:loras'), loraUpload: call('pro:loraUpload'), loraUploadStop: call('pro:loraUploadStop'), loraRemove: call('pro:loraRemove'),
+    loras: call('loras:list'), loraUpload: call('loras:upload'), loraUploadStop: call('loras:uploadStop'), loraRemove: call('loras:remove'),
     onLoraProgress: (cb: (p: any) => void) => {
       const fn = (_e: unknown, p: any) => cb(p)
-      ipcRenderer.on('pro:loraProgress', fn)
-      return () => ipcRenderer.removeListener('pro:loraProgress', fn)
+      ipcRenderer.on('loras:progress', fn)
+      return () => ipcRenderer.removeListener('loras:progress', fn)
     } } as Api['runpod'],
-  wavespeed: { status: call('wavespeed:status'), setKey: call('wavespeed:setKey'), removeKey: call('wavespeed:removeKey') } as Api['wavespeed'],
   telegram: { status: call('telegram:status'), setToken: call('telegram:setToken'), unlink: call('telegram:unlink') } as Api['telegram'],
   schedules: { run: call('schedules:run') } as Api['schedules'],
   term: {
@@ -99,14 +98,7 @@ const api: Api = {
     items: call('lora:items'), removeItems: call('lora:removeItems'), open: call('lora:open'), readVideo: call('lora:readVideo'),
     upscale: call('lora:upscale'), upscaleStop: call('lora:upscaleStop'), revert: call('lora:revert'),
     caption: call('lora:caption'), captionStop: call('lora:captionStop'),
-    quote: call('lora:quote'), train: call('lora:train'), trainStop: call('lora:trainStop'), trainChoose: call('lora:trainChoose'),
-    trainRemove: call('lora:trainRemove'), resume: call('lora:resume'), trainDir: call('lora:trainDir'), trainOpen: call('lora:trainOpen'),
-    faceStatus: call('faces:status'), faceDownload: call('faces:download'), faceCheck: call('lora:faceCheck'), likeness: call('lora:likeness'),
-    onTrain: (cb: (p: { pid: string; tid?: string; text?: string }) => void) => {
-      const fn = (_: unknown, p: { pid: string; tid?: string; text?: string }) => cb(p)
-      ipcRenderer.on('lora:train', fn)
-      return () => ipcRenderer.removeListener('lora:train', fn)
-    },
+    faceStatus: call('faces:status'), faceDownload: call('faces:download'), faceCheck: call('lora:faceCheck'),
     onProgress: (cb: (p: { pid: string; op: 'upscale' | 'caption'; done: number; total: number; failed: number }) => void) => {
       const fn = (_: unknown, p: { pid: string; op: 'upscale' | 'caption'; done: number; total: number; failed: number }) => cb(p)
       ipcRenderer.on('lora:progress', fn)

@@ -52,7 +52,7 @@ export function VsrOptions({ video }: { video: Attachment | undefined }) {
       )}
       {dur > VSR_MAX_SECONDS && <div className="opt-warn">Видео {fmtTime(dur)} — больше 10 минут. Обрежьте его или разбейте на части.</div>}
       {video && s3 === false && (video.size || 0) > VSR_INLINE_MAX_BYTES && (
-        <div className="opt-warn">Видео больше 7 МБ: нужен S3-ключ RunPod (Настройки → RunPod / WaveSpeed), иначе файл не передать.</div>
+        <div className="opt-warn">Видео больше 7 МБ: нужен S3-ключ RunPod (Настройки → RunPod), иначе файл не передать.</div>
       )}
       {editor && video && <VsrAreaEditor path={video.path} onClose={() => setEditor(false)} />}
     </div>

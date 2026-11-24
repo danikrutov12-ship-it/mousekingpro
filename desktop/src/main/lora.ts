@@ -1,11 +1,11 @@
-// «Обучение LoRA»: проекты и наборы фото на диске. Папка проекта: <APP_DIR>/lora/<id>/{project.json, images/}.
+// «Набор для LoRA»: проекты и наборы фото на диске. Папка проекта: <APP_DIR>/lora/<id>/{project.json, images/}.
 // Фото копируются в проект — исходники пользователя не трогаем. Анализ (размер, резкость, dHash) — через nativeImage,
 // без ffmpeg и нативных модулей, одинаково на Windows и Linux.
 import { randomBytes } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, extname, join, relative } from 'node:path'
 import { nativeImage } from 'electron'
-import { stageFromPath, type LoraItem, type LoraKind, type LoraTraining, type LoraProject, type LoraSource, type LoraStage, type LoraSummary } from '@shared/lora'
+import { stageFromPath, type LoraItem, type LoraKind, type LoraProject, type LoraSource, type LoraStage, type LoraSummary } from '@shared/lora'
 import { APP_DIR } from './config'
 
 const ROOT = join(APP_DIR, 'lora')
@@ -224,30 +224,3 @@ export function revertUpscale(pid: string, itemId: string) {
   Object.assign(it, { file }, img.isEmpty() ? {} : analyze(img))
   return save(p)
 }
-
-// ---------------------------------------------------------------- запуски обучения
-
-export function addTraining(pid: string, t: LoraTraining) {
-  const p = get(pid)
-  p.trainings = [...(p.trainings || []), t]
-  return save(p)
-}
-
-/** Обновить запуск обучения (patch — функция от текущего, чтобы не терять параллельные изменения). */
-export function patchTraining(pid: string, tid: string, patch: Partial<LoraTraining> | ((t: LoraTraining) => Partial<LoraTraining>)) {
-  const p = get(pid)
-  const t = p.trainings?.find((x) => x.id === tid)
-  if (!t) return null
-  Object.assign(t, typeof patch === 'function' ? patch(t) : patch)
-  save(p)
-  return t
-}
-
-export function removeTraining(pid: string, tid: string) {
-  const p = get(pid)
-  p.trainings = (p.trainings || []).filter((t) => t.id !== tid)
-  rmSync(trainingDir(pid, tid), { recursive: true, force: true })
-  return save(p)
-}
-
-export const trainingDir = (pid: string, tid: string) => join(dirOf(pid), 'trainings', tid.replace(/[^a-f0-9]/g, ''))

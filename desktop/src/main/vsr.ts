@@ -48,7 +48,7 @@ export async function run(keys: VsrKeys, p: VsrParams, video: string, outDir: st
     input.file = `in.${ext}`
   } else {
     if (size > VSR_INLINE_MAX_BYTES) {
-      throw new Error(`Видео ${Math.round(size / 1048576)} МБ: без S3-ключа RunPod можно отправить только до 7 МБ. Добавьте S3-ключ в Настройки → RunPod / WaveSpeed.`)
+      throw new Error(`Видео ${Math.round(size / 1048576)} МБ: без S3-ключа RunPod можно отправить только до 7 МБ. Добавьте S3-ключ в Настройки → RunPod.`)
     }
     input.video_b64 = readFileSync(video).toString('base64')
     input.ext = ext

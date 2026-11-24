@@ -44,7 +44,7 @@ export function App() {
   }, [])
 
   // перетаскивание файлов в окно — прикрепить к сообщению
-  // на странице «Обучение LoRA» файлы принимает сама страница (в набор, а не в чат)
+  // на странице «Набор для LoRA» файлы принимает сама страница (в набор, а не в чат)
   const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes('Files') && get().view.page !== 'lora'
   const onDragEnter = (e: React.DragEvent) => {
     if (!hasFiles(e)) return

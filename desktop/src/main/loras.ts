@@ -1,11 +1,10 @@
-// Свои LoRA на диске RunPod (models/loras): список для выбора в «Картинке Pro», загрузка с компьютера, удаление.
+// Свои LoRA на диске RunPod (models/loras) для ComfyUI-лаборатории: список, загрузка с компьютера, удаление.
 // Доступ — через S3 RunPod (main/s3.ts). Для какой модели LoRA — определяем по заголовку safetensors
 // (метаданные ss_base_model_version и названия слоёв), а не по имени файла. Результат кэшируется на диске.
 import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { LoraArch, LoraFile } from '@shared/runpod'
 import { APP_DIR } from './config'
-import * as lora from './lora'
 import * as s3 from './s3'
 
 const DIR = 'models/loras/'
@@ -64,18 +63,6 @@ const readCache = (): Record<string, LoraArch | null> => {
   }
 }
 
-/** LoRA, обученные в программе: имя файла → слово-триггер и проект. */
-function trained(): Map<string, { trigger: string; project: string }> {
-  const out = new Map<string, { trigger: string; project: string }>()
-  for (const s of lora.list()) {
-    try {
-      const p = lora.get(s.id)
-      for (const t of p.trainings || []) if (t.loraName) out.set(t.loraName, { trigger: p.trigger, project: p.name })
-    } catch { /* битый проект не мешает списку */ }
-  }
-  return out
-}
-
 let cached: { at: number; list: LoraFile[] } | null = null
 
 /** Список LoRA на диске (кэш 60 с; force — перечитать). */
@@ -83,7 +70,6 @@ export async function list(cfg: s3.S3Cfg, force = false): Promise<LoraFile[]> {
   if (!force && cached && Date.now() - cached.at < 60_000) return cached.list
   const objs = (await s3.list(cfg, DIR)).filter((o) => /\.safetensors$/i.test(o.key) && !o.key.slice(DIR.length).includes('/'))
   const archs = readCache()
-  const mine = trained()
   let dirty = false
   const out: LoraFile[] = []
   for (const o of objs) {
@@ -94,7 +80,7 @@ export async function list(cfg: s3.S3Cfg, force = false): Promise<LoraFile[]> {
       archs[ck] = await remoteArch(cfg, o.key).catch(() => null)
       dirty = true
     }
-    out.push({ name, size: o.size, modified: o.modified, arch: archs[ck], ...mine.get(name) })
+    out.push({ name, size: o.size, modified: o.modified, arch: archs[ck] })
   }
   if (dirty) writeFileSync(CACHE, JSON.stringify(archs))
   out.sort((a, b) => b.modified - a.modified)

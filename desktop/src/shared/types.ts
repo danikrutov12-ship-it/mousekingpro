@@ -1,6 +1,6 @@
 // Общие типы основного процесса и интерфейса. Формат чатов и проектов совместим с версией на Python.
 
-export type Mode = 'text' | 'image' | 'video' | 'pro'
+export type Mode = 'text' | 'image' | 'video'
 export type Theme = 'light' | 'dark' | 'system'
 
 /** ComfyUI-лаборатория на RunPod (main/comfylab.ts). */
@@ -24,13 +24,10 @@ export interface Settings {
   text_model: string
   image_model: string
   video_model: string
-  pro_model: string
-  runpod_endpoint: string
   /** «Убрать текст с видео»: выбранный алгоритм VSR */
   vsr_mode?: string
-  /** последние настройки «Картинки Pro» */
+  /** ComfyUI-лаборатория: видеокарта и автовыключение */
   comfylab?: { mode?: 'max' | 'eco'; idleMin?: number; maxHours?: number }
-  pro_opts?: { keep?: boolean; hires?: boolean; detail?: boolean; faceFix?: boolean; fast?: boolean; strength?: number; strengths?: Record<string, number>; upscale?: boolean; aspect?: string; loras?: { name: string; weight: number }[] }
   temperature: number
   max_steps: number
   tool_mode: 'auto' | 'native' | 'text'
@@ -144,7 +141,7 @@ export interface Model {
   pricing: Record<string, any>
 }
 
-export interface ModelsResult { text: Model[]; image: Model[]; video: Model[]; pro: Model[]; errors: string }
+export interface ModelsResult { text: Model[]; image: Model[]; video: Model[]; errors: string }
 
 export interface Project {
   id: string
@@ -265,7 +262,6 @@ export interface SendRequest {
   op?: MediaOp // действие с картинкой: увеличить, убрать фон, изменить
   memory?: boolean // использовать память в этом чате (для нового чата)
   refPaths?: string[] // фото набора референсов для reference-to-video
-  pro?: import('./runpod').ProParams // «Картинка Pro» на RunPod
   vsr?: import('./vsr').VsrParams // «Убрать текст с видео» (VSR на RunPod)
 }
 
@@ -383,7 +379,7 @@ export interface Api {
     onChange(cb: (s: FirefoxStatus) => void): () => void
   }
   runpod: {
-    status(): Promise<{ key: boolean; endpoint: string; balance: number | null; health: any; error?: string }>
+    status(): Promise<{ key: boolean; balance: number | null }>
     /** расходы RunPod с начала месяца; null — ключа нет */
     spend(): Promise<RunpodSpendInfo | null>
     setKey(key: string): Promise<void>
@@ -410,11 +406,6 @@ export interface Api {
     labDownload(keys: string[]): Promise<string>
     onLab(cb: (p: { text: string }) => void): () => void
     onLoraProgress(cb: (p: { name: string; done: number; total: number }) => void): () => void
-  }
-  wavespeed: {
-    status(): Promise<{ key: boolean; balance: number | null }>
-    setKey(key: string): Promise<void>
-    removeKey(): Promise<void>
   }
   telegram: { status(): Promise<{ running: boolean; error: string; bot?: string; code: string }>; setToken(token: string): Promise<string>; unlink(): Promise<void> }
   schedules: { run(id: string): Promise<void> }
@@ -450,22 +441,10 @@ export interface Api {
     /** подписи для обучения моделью Venice со зрением */
     caption(id: string, ids: string[]): Promise<{ done: number; failed: number; error?: string; stopped: boolean; cost: number; model: string }>
     captionStop(): Promise<void>
-    /** обучение на RunPod */
-    quote(base: import('./lora').LoraBase, preset: import('./lora').TrainPreset, cloud: import('./lora').TrainCloud, images: number):
-      Promise<{ gpu: string; price: number; steps: number; minutes: number; usd: number; capMinutes: number; balance: number | null; alternatives: number }>
-    train(id: string, opts: { base: import('./lora').LoraBase; preset: import('./lora').TrainPreset; cloud: import('./lora').TrainCloud; debugSteps?: number }): Promise<import('./lora').LoraTraining>
-    trainStop(id: string, tid: string): Promise<void>
-    trainChoose(id: string, tid: string, step: number): Promise<import('./lora').LoraTraining | null>
-    trainRemove(id: string, tid: string): Promise<import('./lora').LoraProject>
-    trainDir(id: string, tid: string): Promise<string>
-    resume(id: string): Promise<void>
-    trainOpen(id: string, tid: string): Promise<string>
     /** модели сравнения лиц: скачаны ли и сколько весят */
     faceStatus(): Promise<{ ready: boolean; mb: number }>
     faceDownload(id: string): Promise<void>
     faceCheck(id: string): Promise<import('./lora').LoraFaceCheck>
-    likeness(id: string, tid: string): Promise<import('./lora').LoraLikeness>
-    onTrain(cb: (p: { pid: string; tid?: string; text?: string }) => void): () => void
     onProgress(cb: (p: { pid: string; op: 'upscale' | 'caption' | 'faces' | 'facesDl'; done: number; total: number; failed: number }) => void): () => void
   }
   gallery: {

@@ -5,10 +5,9 @@
 // Платится только время работы пода; диск и всё на нём остаются.
 import { randomBytes } from 'node:crypto'
 import type { ComfyLabState } from '@shared/types'
-import { account } from './runpod'
+import { account, gql } from './runpod'
 import * as s3 from './s3'
 import * as secrets from './secrets'
-import { gql } from './train'
 
 const NAME = 'mkp-comfylab'
 const IMAGE = 'runpod/worker-comfyui:5.10.0-base'

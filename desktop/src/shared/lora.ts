@@ -1,4 +1,4 @@
-// «Обучение LoRA»: проекты (персонаж, стиль, сцена, предмет) и их наборы фото. Общее для интерфейса и основного процесса.
+// «Набор для LoRA»: проекты (персонаж, стиль, сцена, предмет) и их наборы фото — подготовка к обучению (например, на Civitai). Общее для интерфейса и основного процесса.
 
 export type LoraKind = 'character' | 'style' | 'scene' | 'object'
 export type LoraStage = 'face' | 'body' | 'details' | 'variety' | 'other'
@@ -39,8 +39,6 @@ export interface LoraProject {
   created: number
   updated: number
   items: LoraItem[]
-  /** запуски обучения (новые — в конце) */
-  trainings?: LoraTraining[]
 }
 
 export interface LoraSummary { id: string; name: string; kind: LoraKind; count: number; cover?: string; updated: number }
@@ -155,83 +153,7 @@ export function cleanCaption(text: string, trigger: string): string {
   return s
 }
 
-// ---------------------------------------------------------------- обучение (RunPod + AI-Toolkit)
-
-export type LoraBase = 'qwen2512' | 'zimage'
-export type TrainPreset = 'max' | 'balanced' | 'fast'
-export type TrainCloud = 'SECURE' | 'COMMUNITY'
-
-export interface PresetSpec {
-  name: string
-  note: string
-  /** шаги: на фото, но в пределах [min, max] */
-  perImage: number; min: number; max: number
-  resolution: number[]
-  /** квантовать ли саму модель в fp8 (иначе — bf16, нужна карта побольше) */
-  quantize: boolean
-  /** видеокарты по порядку предпочтения (id RunPod) */
-  gpus: string[]
-  /** секунд на шаг на первой карте списка — для оценки; уточняется по факту обучения */
-  sec: number
-  disk: number
-}
-
-export interface BaseSpec {
-  id: LoraBase
-  name: string
-  note: string
-  /** id модели «Картинки Pro», к которой подходит LoRA */
-  proModel: string
-  arch: string
-  path: string
-  assistant?: string
-  /** пробные картинки: каждые N шагов; шагов генерации и CFG */
-  sampleEvery: number; sampleSteps: number; guidance: number
-  /** сек на одну пробную картинку и минуты на запуск (скачать модель, загрузить, кешировать) */
-  sampleSec: number; overheadMin: number
-  cacheText: boolean
-  /** сжимать ли текстовый энкодер в fp8. Для Qwen — нет: AI-Toolkit переносит его между CPU и GPU при подготовке
-   *  подписей, а сжатый (quanto QLinear) с torch 2.13 не переносится — «Couldn't swap QLinear.weight» (проверено) */
-  quantizeTe: boolean
-  presets: Record<TrainPreset, PresetSpec>
-}
-
-const GPU_96_80 = ['NVIDIA RTX PRO 6000 Blackwell Server Edition', 'NVIDIA RTX PRO 6000 Blackwell Workstation Edition', 'NVIDIA H100 NVL', 'NVIDIA H100 PCIe', 'NVIDIA H100 80GB HBM3', 'NVIDIA A100 80GB PCIe', 'NVIDIA A100-SXM4-80GB']
-const GPU_48 = ['NVIDIA L40S', 'NVIDIA RTX 6000 Ada Generation', 'NVIDIA RTX PRO 5000 Blackwell', 'NVIDIA L40', 'NVIDIA A40', 'NVIDIA RTX A6000']
-const GPU_32 = ['NVIDIA RTX PRO 4500 Blackwell', 'NVIDIA RTX PRO 4500 Blackwell Server Edition', 'NVIDIA GeForce RTX 5090']
-
-export const BASES: BaseSpec[] = [
-  {
-    id: 'qwen2512', name: 'Qwen Image 2512', proModel: 'qwen-image-2512',
-    note: 'Самая точная передача лица и деталей. Обучение дольше и дороже.',
-    arch: 'qwen_image', path: 'Qwen/Qwen-Image-2512', sampleEvery: 500, sampleSteps: 25, guidance: 4, sampleSec: 30, overheadMin: 18, cacheText: true, quantizeTe: false,
-    presets: {
-      max: { name: 'Максимум', note: 'Модель в полной точности (bf16) на карте 80–96 ГБ, разрешение до 1280.', perImage: 45, min: 2500, max: 4000,
-        resolution: [768, 1024, 1280], quantize: false, gpus: GPU_96_80, sec: 3.2, disk: 160 },
-      balanced: { name: 'Сбалансированно', note: 'Модель в fp8 на карте 48 ГБ — качество почти то же, вдвое дешевле.', perImage: 35, min: 2000, max: 3000,
-        resolution: [512, 768, 1024], quantize: true, gpus: [...GPU_48, ...GPU_96_80], sec: 3.6, disk: 140 },
-      fast: { name: 'Быстро', note: 'Проверить набор: 1500 шагов, fp8.', perImage: 0, min: 1500, max: 1500,
-        resolution: [512, 768, 1024], quantize: true, gpus: [...GPU_48, ...GPU_96_80], sec: 3.6, disk: 140 },
-    },
-  },
-  {
-    id: 'zimage', name: 'Z-Image Turbo', proModel: 'z-image-turbo',
-    note: 'Быстрая генерация (8–9 шагов), обучение в несколько раз дешевле. Учится через адаптер, который сохраняет «турбо».',
-    arch: 'zimage', path: 'Tongyi-MAI/Z-Image-Turbo', assistant: 'ostris/zimage_turbo_training_adapter/zimage_turbo_training_adapter_v2.safetensors',
-    sampleEvery: 250, sampleSteps: 9, guidance: 1, sampleSec: 6, overheadMin: 9, cacheText: false, quantizeTe: true,
-    presets: {
-      max: { name: 'Максимум', note: 'Модель в bf16, разрешение до 1280.', perImage: 45, min: 2500, max: 4000,
-        resolution: [768, 1024, 1280], quantize: false, gpus: [...GPU_32, ...GPU_48], sec: 2.2, disk: 70 },
-      balanced: { name: 'Сбалансированно', note: 'bf16, разрешение до 1024.', perImage: 35, min: 2000, max: 3000,
-        resolution: [512, 768, 1024], quantize: false, gpus: [...GPU_32, ...GPU_48], sec: 1.5, disk: 70 },
-      fast: { name: 'Быстро', note: 'Проверить набор: 1500 шагов.', perImage: 0, min: 1500, max: 1500,
-        resolution: [512, 768, 1024], quantize: false, gpus: [...GPU_32, ...GPU_48], sec: 1.5, disk: 70 },
-    },
-  },
-]
-export const baseSpec = (id: LoraBase) => BASES.find((b) => b.id === id)!
-
-export const stepsFor = (p: PresetSpec, images: number) => Math.round(Math.min(p.max, Math.max(p.min, images * p.perImage)) / 250) * 250
+// ---------------------------------------------------------------- проверка лиц
 
 /** Проверка лиц в наборе: лиц на фото и сходство с «образом» по остальным фото (null — лица нет). */
 export interface LoraFaceCheck {
@@ -241,76 +163,7 @@ export interface LoraFaceCheck {
   at: number
 }
 
-/** Сходство пробных картинок обучения с человеком из набора. */
-export interface LoraLikeness {
-  samples: Record<string, number | null>
-  steps: { step: number; avg: number; n: number }[]
-  /** шаг с лучшим средним сходством среди сохранений */
-  best?: number
-}
-
 /** Пороги сходства (ArcFace) для подсказок в интерфейсе. */
 export const LIKENESS = { great: 0.6, good: 0.45, weak: 0.3 }
 export const likenessLabel = (s: number) =>
   s >= LIKENESS.great ? 'очень похоже' : s >= LIKENESS.good ? 'похоже' : s >= LIKENESS.weak ? 'слабо похоже' : 'не похоже'
-
-export interface TrainSample { file: string; step: number; i: number; slot?: number }
-
-export interface LoraTraining {
-  id: string
-  base: LoraBase
-  preset: TrainPreset
-  cloud: TrainCloud
-  steps: number
-  images: number
-  created: number
-  /** файл LoRA на диске RunPod (models/loras) — его вписывают в «Картинке Pro» */
-  loraName: string
-  status: 'starting' | 'running' | 'done' | 'error' | 'stopped'
-  podId?: string
-  gpu?: string
-  pricePerHr?: number
-  stage?: string
-  step?: number
-  loss?: number | null
-  sps?: number | null
-  error?: string
-  started?: number
-  finished?: number
-  estimate: { minutes: number; usd: number; capMinutes: number }
-  prompts: string[]
-  samples: TrainSample[]
-  ckpts: { step: number; slot: number }[]
-  /** скачанная копия LoRA в папке проекта */
-  local?: string
-  /** какое сохранение сейчас лежит в models/loras (по умолчанию — итоговое) */
-  chosenStep?: number
-}
-
-/** Пробные промпты: по ним видно, выучилось ли лицо и не прилип ли один фон/одежда. */
-export function samplePrompts(p: Pick<LoraProject, 'kind' | 'items'>): string[] {
-  if (p.kind !== 'character') {
-    const w = p.kind === 'style' ? 'in [trigger] style' : '[trigger]'
-    return [`${w}, a quiet street in the morning`, `${w}, a portrait of an old man`, `${w}, a bowl of fruit on a wooden table`, `${w}, a city skyline at night`]
-  }
-  const caps = p.items.filter((i) => !i.excluded).map((i) => i.caption.toLowerCase())
-  const man = caps.filter((c) => /, a (man|boy)\b/.test(c)).length > caps.length / 2
-  const who = man ? 'a man' : 'a woman'
-  return [
-    `[trigger], ${who}, close-up portrait, looking at the camera, soft window light`,
-    `[trigger], ${who} walking down a city street at night, full body, wearing a long black coat, neon lights`,
-    `[trigger], ${who} sitting in a cozy cafe, smiling, holding a cup of coffee, warm light`,
-    `[trigger], ${who}, professional studio photo, black turtleneck, grey background, waist-up`,
-  ]
-}
-
-/** Оценка: минуты и доллары при цене карты pricePerHr. Предел — оценка ×1.5 + 20 мин (под выключится сам). */
-export function estimate(base: LoraBase, preset: TrainPreset, images: number, pricePerHr: number, prompts = 4) {
-  const b = baseSpec(base)
-  const ps = b.presets[preset]
-  const steps = stepsFor(ps, images)
-  const sampling = (Math.floor(steps / b.sampleEvery) + 1) * prompts * b.sampleSec
-  const minutes = Math.round(b.overheadMin + (steps * ps.sec + sampling) / 60)
-  const capMinutes = Math.round(minutes * 1.5 + 20)
-  return { steps, minutes, capMinutes, usd: Math.round((minutes / 60) * pricePerHr * 100) / 100 }
-}

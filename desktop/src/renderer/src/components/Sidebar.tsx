@@ -103,7 +103,7 @@ export function Sidebar() {
           <span className="nav-icon"><Images size={17} /></span><span>Галерея</span>
         </button>
         <button className={`nav-btn ${view.page === 'lora' ? 'active' : ''}`} onClick={() => set({ view: { page: 'lora' } })}>
-          <span className="nav-icon"><Brain size={17} /></span><span>Обучение LoRA</span>
+          <span className="nav-icon"><Brain size={17} /></span><span>Набор для LoRA</span>
         </button>
         <button className={`nav-btn ${view.page === 'comfy' ? 'active' : ''}`} onClick={() => set({ view: { page: 'comfy' } })}>
           <span className="nav-icon"><FlaskConical size={17} /></span><span>ComfyUI</span>

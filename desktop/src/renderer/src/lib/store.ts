@@ -36,7 +36,6 @@ export interface State {
   refSet: string | null // выбранный набор референсов
   keepRest: boolean     // при правке по фото: не менять остальное
   avoid: string         // при правке по фото: чего не должно быть (аналог негативного промпта)
-  proNegative: string   // «Картинка Pro»: негативный промпт
   vsrFor: string        // «Убрать текст с видео»: видео, к которому нарисованы рамки
   vsrAreas: import('@shared/vsr').VsrArea[]
   approvals: ApprovalReq[]
@@ -57,7 +56,7 @@ export interface State {
 let state: State = {
   ready: false,
   settings: null,
-  models: { text: [], image: [], video: [], pro: [], errors: '' },
+  models: { text: [], image: [], video: [], errors: '' },
   modelsLoading: false,
   balance: null,
   defaultProject: null,
@@ -75,7 +74,6 @@ let state: State = {
   refSet: null,
   keepRest: true,
   avoid: '',
-  proNegative: '',
   vsrFor: '',
   vsrAreas: [],
   approvals: [],

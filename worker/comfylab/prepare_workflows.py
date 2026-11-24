@@ -120,7 +120,23 @@ def fix(wf: dict) -> dict:
         drop_sinks(sg)
         for n in sg['nodes']:
             fix_node(n)
+    seed_control(wf)
     return wf
+
+
+CONTROL = {'fixed', 'increment', 'decrement', 'randomize'}
+
+
+def seed_control(wf):
+    """Узлы-подграфы: ComfyUI лаборатории ставит после виджета seed ещё «control after generate», а более новый
+    интерфейс, в котором сохранён воркфлоу, — нет. Без этого значения съезжают на одно поле (NaN, неверный sampler)."""
+    ids = {g['id'] for g in wf.get('definitions', {}).get('subgraphs', [])}
+    nodes = list(wf['nodes']) + [n for g in wf.get('definitions', {}).get('subgraphs', []) for n in g['nodes']]
+    for n in nodes:
+        w = n.get('widgets_values')
+        first = next((i['name'] for i in n.get('inputs', []) if i.get('widget')), None)
+        if n['type'] in ids and isinstance(w, list) and w and first == 'seed' and (len(w) < 2 or w[1] not in CONTROL):
+            w.insert(1, 'randomize')
 
 
 def fix_node(n):

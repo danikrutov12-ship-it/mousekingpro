@@ -23,7 +23,16 @@ FILES = {
     'KREA2_for_testing_LoRA.json': '03 Krea2 — проверка своей LoRA.json',
     'Krea2-simple-workflow.json': '04 Krea2 — простой.json',
     'Krea2-Edit-LoRA-Upscale .json': '05 Krea2 Edit — 2 фото и апскейл SeedVR2.json',
+    'wf.txt': '07 GonzaLomo Krea2 — Donut апскейл и лицо.json',
 }
+GONZA = 'gonzalomoKrea2_v40.safetensors'
+# стартовый промпт вместо промптов из исходника (в стиле подписей своих LoRA: «the subject»)
+PROMPT = ('Waist-up portrait of the subject standing by a window in a cozy apartment, wearing a light knit sweater, '
+          'soft natural daylight, candid smartphone photo, natural skin texture with visible pores, shallow depth of field.')
+NEGATIVE = ('child, teen, underage, extra limbs, extra fingers, deformed hands, bad anatomy, extra people, '
+            'watermark, text, logo, illustration, anime, cartoon')
+# узлы-«стоки» без выходов, которые только чистят память (comfyui_layerstyle — тяжёлые зависимости): убрать
+SINKS = {'LayerUtility: PurgeVRAM'}
 UNET, CLIP, VAE = 'krea2_turbo_bf16.safetensors', 'qwen3vl_4b_bf16.safetensors', 'qwen_image_vae.safetensors'
 IDENTITY = 'krea2_identity_edit_v2.safetensors'
 PASSTHROUGH = {'CacheDiT_Model_Optimizer', 'PathchSageAttentionKJ', 'easy cleanGpuUsed', 'easy clearCacheAll', 'FastFilmGrain'}
@@ -104,7 +113,75 @@ def fix(wf: dict) -> dict:
 
     wf['nodes'] = list(nodes.values())
     wf['links'] = list(links.values())
+    for n in wf['nodes']:
+        fix_node(n)
+    drop_lora_primitives(wf)
+    for sg in wf.get('definitions', {}).get('subgraphs', []):
+        drop_sinks(sg)
+        for n in sg['nodes']:
+            fix_node(n)
     return wf
+
+
+def fix_node(n):
+    """Правила воркфлоу 07 (узлы Donut, подграфы): модель, LoRA, промпты, отсутствующие файлы."""
+    t, w = n['type'], n.get('widgets_values')
+    if not isinstance(w, list):
+        return
+    if t == 'UNETLoader' and w and 'gonzalomo' in str(w[0]).lower():
+        w[0] = GONZA
+    elif t == 'DonutLoRAStack':
+        # [model_type, civitai_lookup, затем по 7 полей на слот: switch, lora_name, model_w, clip_w, preset, vector, panel]
+        for i in range(2, len(w) - 6, 7):
+            w[i], w[i + 1], w[i + 2], w[i + 3] = 'Off', 'None', 1, 1
+        n.pop('widgets_values_named', None)
+        n.get('properties', {}).pop('lora_hashes', None)
+    elif t == 'PixaromaText' and w:
+        w[0] = NEGATIVE if 'negative' in n.get('title', '').lower() else PROMPT
+    elif t == 'Display Any (rgthree)':
+        n['widgets_values'] = ['']
+    elif t == 'ZEngineer' and len(w) > 1:
+        w[0], w[1] = '', ''  # переписчик промптов (нужен Ollama, на поде нет) — выключен
+    elif t == 'Power Lora Loader (rgthree)':
+        n['widgets_values'] = [x for x in w if not (isinstance(x, dict) and 'lora' in x)]
+    elif t == 'DonutFaceDetailer':
+        n['mode'] = 0  # детализация лица (YOLO + SAM) — включена
+    if 'widgets_values_named' in n:
+        n.pop('widgets_values_named')
+
+
+def drop_lora_primitives(wf):
+    """Ползунки, управляющие силой чужих LoRA в DonutLoRAStack (например «Age»), — убрать: сила задаётся в слоте."""
+    nodes = {n['id']: n for n in wf['nodes']}
+    for n in list(wf['nodes']):
+        if n['type'] != 'PrimitiveNode':
+            continue
+        outs = [lid for o in n.get('outputs', []) for lid in (o.get('links') or [])]
+        targets = [l for l in wf['links'] if l[0] in outs]
+        if targets and all(nodes[l[3]]['type'] == 'DonutLoRAStack' for l in targets):
+            for l in targets:
+                for i in nodes[l[3]].get('inputs', []):
+                    if i.get('link') == l[0]:
+                        i['link'] = None
+            nodes[l[3]]['inputs'] = [i for i in nodes[l[3]]['inputs'] if i.get('link') is not None or not i.get('widget')]
+            wf['links'] = [l for l in wf['links'] if l[0] not in outs]
+            wf['nodes'].remove(n)
+
+
+def drop_sinks(sg):
+    """Подграф: убрать узлы-стоки и их провода (у ссылок подграфа формат словарей)."""
+    dead = {n['id'] for n in sg['nodes'] if n['type'] in SINKS}
+    if not dead:
+        return
+    gone = {l['id'] for l in sg['links'] if l['target_id'] in dead}
+    sg['links'] = [l for l in sg['links'] if l['id'] not in gone]
+    sg['nodes'] = [n for n in sg['nodes'] if n['id'] not in dead]
+    for n in sg['nodes']:
+        for o in n.get('outputs', []):
+            if o.get('links'):
+                o['links'] = [x for x in o['links'] if x not in gone]
+    for i in sg.get('inputs', []):
+        i['linkIds'] = [x for x in i.get('linkIds', []) if x not in gone]
 
 
 def main():

@@ -24,7 +24,9 @@ for req in "$L"/custom_nodes/*/requirements.txt; do
   [ -f "$stamp" ] && continue
   echo "пакеты для $(basename "$(dirname "$req")")"
   grep -viE '^\s*(torch|torchvision|torchaudio|numpy|opencv-python)\b' "$req" | grep -vE '^\s*(#|$|-)' > /tmp/req.txt
-  if [ -s /tmp/req.txt ] && $PY -m pip install --dry-run --quiet --report /tmp/r.json -r /tmp/req.txt -c /tmp/cons.txt; then
+  # сначала с версиями образа; если не сходится — без них (пакеты образа всё равно важнее: pylib в конце sys.path)
+  if [ -s /tmp/req.txt ] && { $PY -m pip install --dry-run --quiet --report /tmp/r.json -r /tmp/req.txt -c /tmp/cons.txt ||
+       $PY -m pip install --dry-run --quiet --report /tmp/r.json -r /tmp/req.txt; }; then
     $PY - <<'EOF' > /tmp/missing.txt
 import json
 for i in json.load(open('/tmp/r.json')).get('install', []):
@@ -40,6 +42,8 @@ done
 # SeedVR2 (апскейл) — тот же узел и модели, что у воркера апскейла (worker/upscale)
 ln -sfn /runpod-volume/seedvr2/node /comfyui/custom_nodes/ComfyUI-SeedVR2_VideoUpscaler
 rm -rf /comfyui/models/SEEDVR2 && ln -sfn /runpod-volume/models/SEEDVR2 /comfyui/models/SEEDVR2
+# детектор лиц и SAM для Impact Pack (узлы ищут их только в папке моделей ComfyUI)
+for d in ultralytics sams; do rm -rf /comfyui/models/$d && ln -sfn /runpod-volume/models/$d /comfyui/models/$d; done
 
 cd /comfyui
 $PY main.py --listen 127.0.0.1 --port 8188 --disable-auto-launch \

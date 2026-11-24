@@ -21,6 +21,23 @@ RunPod — для обучения в другом месте, например 
 через ~90 мин после эндпоинта) и ~160 ГБ моделей: Qwen Image/Edit, Qwen Rapid, Z-Image, Flux Kontext, Chroma,
 RealVis/Juggernaut, fp8-версии Krea 2, их энкодеры, LoRA Маши и `lora-train/`.
 
+## Лаборатория: воркфлоу 07 GonzaLomo (24.11.2026)
+
+Воркфлоу владельца (Donut: генерация → тайловый апскейл ×2 → детализация лица YOLO+SAM) добавлен как
+«07 GonzaLomo Krea2 — Donut апскейл и лицо». Основа — `unet/gonzalomoKrea2_v40` (дообученная Krea 2, bf16,
+Infini-Srr/GonzaLomo-Krea2-v4-BF16, sha256 сверен). `setup.sh` ставит ещё 17 наборов узлов (Donut, RES4LYF, Impact
+Pack/Subpack, WAS, Comfyroll, ComfyMath, Derfuu, essentials, KJNodes, use-everywhere, mikey, TiledDiffusion,
+SmartSeedVariance, Rebalance-Pack, Pixaroma, Z-Engineer) и модели `ultralytics/bbox/face_yolov8m.pt`,
+`sams/sam_vit_b`, `upscale_models/4x_NickelbackFS_72000_G`; `start.sh` ссылкой подключает `ultralytics` и `sams`.
+`prepare_workflows.py` для 07: промпты исходника заменены нейтральными, слоты DonutLoRAStack пустые и выключены
+(ползунок «Age» убран), узлы PurgeVRAM (layerstyle) убраны, переписчик промптов (нужен Ollama) выключен,
+детализация лица включена. Проверено на CPU-поде (`ComfyUI --cpu` → `/object_info`): все узлы и файлы есть;
+генерация на видеокарте ещё не прогонялась.
+Подводные камни: при заполненном диске докачка оставила испорченный хвост `.part` (теперь `.part` больше файла —
+качается заново); при обрыве пода пакеты в `pylib` могут записаться пустыми файлами (были segment_anything, pywt,
+imageio_ffmpeg); в образе нет `curl`; установочный под с `sleep` в конце RunPod перезапускает — под теперь удаляет
+себя сам через `RUNPOD_API_KEY`.
+
 ## Выпущено (последние версии)
 
 | Версия | Дата | Главное |

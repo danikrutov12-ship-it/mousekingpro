@@ -92,7 +92,8 @@ export async function list(cfg: s3.S3Cfg, force = false): Promise<LoraFile[]> {
 export async function upload(cfg: s3.S3Cfg, file: string, progress: (done: number, total: number) => void, stopped: () => boolean) {
   if (!/\.safetensors$/i.test(file)) throw new Error('Нужен файл .safetensors')
   const arch = localArch(file)
-  const name = basename(file).replace(/\s+/g, '_')
+  // только буквы, цифры, «.», «_», «-»: скобки, запятые и «+» S3 RunPod хранит закодированными — ComfyUI такой файл не увидит
+  const name = basename(file).replace(/[^\p{L}\p{N}._-]+/gu, '_')
   if (statSync(file).size > 4 * 1024 ** 3) throw new Error('Файл больше 4 ГБ — это не похоже на LoRA')
   await s3.upload(cfg, DIR + name, file, progress, stopped)
   cached = null

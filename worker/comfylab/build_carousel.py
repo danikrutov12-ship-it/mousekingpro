@@ -66,22 +66,23 @@ note("""## Как пользоваться
 2. **Одежда** — весь образ с обувью, даже то, чего не видно на первом кадре. Меняешь промт — меняй и её.
    **Настройки** — сколько фото (3 / 5 / 8) и формат.
 3. **LoRA** — твой персонаж.
-4. **Качество**: сначала «Быстро», понравилось — «Полное».
-5. **Run**. Готовое: `Carousel / 001`, `002`…
+4. **Как снято** (внизу настроек): обычный телефон, селфи, вспышка, старый телефон или «как раньше». Слова про свет и камеру добавляются сами — в промте их писать не нужно.
+5. **Качество**: сначала «Быстро», понравилось — «Полное».
+6. **Run**. Готовое: `Carousel / 001`, `002`…
 
 **Кадры** — список в настройках, одна строка = одно фото:
 `название | команда на английском`. `#` в начале строки — пропустить кадр.
 
 **Перевести черновик в полное качество:** перетащи его картинку в окно ComfyUI — вернутся промт и сид. Переключи «Качество» и нажми Run.
 
-**Своё фото вместо первого кадра:** узел «Главный кадр» → «Моё фото», загрузи снимок рядом.""", [-760, 60], [420, 520])
+**Своё фото вместо первого кадра:** узел «Главный кадр» → «Моё фото», загрузи снимок рядом.""", [-760, 60], [420, 600])
 add("prompt", "PrimitiveStringMultiline", [-300, 60], [480, 190], {"value":
-    "Waist-up candid phone photo of a young woman in her twenties sitting at a table in a cozy coffee shop, wearing an oversized light "
+    "Waist-up photo of a young woman in her twenties sitting at a table in a cozy coffee shop, wearing an oversized light "
     "blue denim jacket over a white t-shirt, black jeans and white sneakers, big window with daylight on the left, brick wall and green "
-    "plants behind her, natural skin texture, shallow depth of field."}, "1. ПРОМТ — главный кадр", color=GREEN)
+    "plants behind her."}, "1. ПРОМТ — главный кадр", color=GREEN)
 add("outfit", "PrimitiveStringMultiline", [-300, 300], [480, 110], {"value": "oversized light blue denim jacket, white t-shirt, black jeans, white sneakers"},
     "ОДЕЖДА целиком, с обувью (на английском)", color=GREEN)
-add("set", "MKPCarouselSettings", [-300, 460], [480, 600], title="2. НАСТРОЙКИ — сколько, формат, кадры", color=GREEN,
+add("set", "MKPCarouselSettings", [-300, 460], [480, 600], title="2. НАСТРОЙКИ — сколько, формат, как снято", color=GREEN,
     **{"промт": ("prompt", 0), "одежда": ("outfit", 0)})
 add("lora", "DonutLoRAStack", [220, 60], [320, 870], title="3. LoRA персонажа", widgets=lora, color=GREEN)
 add("photo", "LoadImage", [580, 60], [300, 330], {"image": "carousel_photo.png"}, "Моё фото (если выбрано)", color=GREEN)
@@ -98,7 +99,7 @@ add("shift", "ModelSamplingAuraFlow", [X, 770], [330, 58], widgets=V(487), model
 # --- 3. главный кадр (как в 07)
 X = 1700
 add("lat", "EmptyLatentImage", [X, 60], [320, 106], width=("set", 0), height=("set", 1))
-add("pos", "CLIPTextEncode", [X, 210], [320, 90], text=("prompt", 0), clip=("gen", 1))
+add("pos", "CLIPTextEncode", [X, 210], [320, 90], text=("set", 6), clip=("gen", 1))
 add("reb", "ConditioningKrea2Rebalance", [X, 340], [320, 110], widgets=V(789), conditioning=("pos", 0))
 add("neg", "ConditioningZeroOut", [X, 490], [320, 30], conditioning=("pos", 0))
 add("smp", "DonutMultiModelSampler", [X, 570], [320, 780], widgets=V(512), model_1=("shift", 0), model_2=("shift", 0), model_3=("shift", 0),
@@ -128,14 +129,15 @@ add("fpos", "CLIPTextEncode", [X, 60], [330, 90], text=("set", 5), clip=("gen", 
 add("freb", "ConditioningKrea2Rebalance", [X, 200], [330, 110], widgets=V(788), conditioning=("fpos", 0))
 add("upm", "UpscaleModelLoader", [X, 360], [330, 58], widgets=V(172))
 add("ups", "DonutTiledUpscale", [X, 470], [330, 1300], widgets=V(171), image=("join", 0), upscale_model=("upm", 0), model=("shift", 0), edit_model=("shift", 0),
-    positive=("freb", 0), negative=("neg", 0), vae=("vae", 0), clip=("gen", 1), seed=("set", 2))
+    positive=("freb", 0), negative=("neg", 0), vae=("vae", 0), clip=("gen", 1), seed=("set", 2), denoise=("set", 8))
 add("yolo", "UltralyticsDetectorProvider", [X + 370, 60], [330, 78], widgets=V(50))
 add("sam", "SAMLoader", [X + 370, 190], [330, 82], widgets=V(52))
 add("diff", "DifferentialDiffusion", [X + 370, 320], [330, 58], widgets=V(686), model=("shift", 0))
 add("face", "DonutFaceDetailer", [X + 370, 430], [330, 1560], widgets=V(255), image=("ups", 0), model=("diff", 0), edit_model=("shift", 0), clip=("gen", 1), vae=("vae", 0),
-    positive=("freb", 0), negative=("neg", 0), bbox_detector=("yolo", 0), sam_model_opt=("sam", 0), seed=("set", 2))
+    positive=("freb", 0), negative=("neg", 0), bbox_detector=("yolo", 0), sam_model_opt=("sam", 0), seed=("set", 2), denoise=("set", 9))
 add("qual", "MKPCarouselQuality", [580, 640], [300, 100], {"качество": "Быстро (без апскейла)"}, "5. КАЧЕСТВО", color=GREEN, **{"быстро": ("join", 0), "полное": ("face", 0)})
-add("save", "MKPCarouselSave", [580, 790], [620, 620], title="ГОТОВАЯ КАРУСЕЛЬ → Carousel", color=BLUE, **{"кадры": ("qual", 0)})
+add("cam", "MKPCarouselCamera", [920, 640], [300, 100], title="6. СИЛА КАМЕРЫ (зерно, мягкость)", color=GREEN, **{"кадры": ("qual", 0), "как_снято": ("set", 7)})
+add("save", "MKPCarouselSave", [580, 800], [640, 620], title="ГОТОВАЯ КАРУСЕЛЬ → Carousel", color=BLUE, **{"кадры": ("cam", 0)})
 
 G = lambda t, x, y, w, h, c: {"id": 0, "title": t, "bounding": [x, y, w, h], "color": c, "font_size": 24, "flags": {}}
 groups = [G("Твои настройки", -780, -20, 2000, 1450, "#3f789e"), G("Модели — не трогать", 1280, -20, 370, 880, "#444"),

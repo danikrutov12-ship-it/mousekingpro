@@ -14,6 +14,9 @@ from PIL.PngImagePlugin import PngInfo
 
 import comfy.utils
 import folder_paths
+import torch
+
+from .camera import OFF, REFINE, REFINE_SOFT, STYLES, shoot, style_prompt
 
 COUNTS = {"3 фото": 3, "5 фото": 5, "8 фото": 8}
 # около 1 Мп (рабочий размер Krea 2 Edit), стороны кратны 16; полное качество увеличивает вдвое
@@ -56,15 +59,18 @@ class CarouselSettings:
             "одежда": ("STRING", {"default": "", "tooltip": "Необязательно, на английском: вся одежда и обувь, в том числе то, чего не видно на первом кадре (jeans, sneakers). Без неё низ и обувь могут меняться"}),
             "кадры": ("STRING", {"multiline": True, "default": SHOTS,
                                  "tooltip": "Кадры со второго, по одному в строке: «название | команда на английском». # в начале — пропустить"}),
+        }, "optional": {
+            # новые поля — только в конец: в уже сохранённых воркфлоу значения полей хранятся по порядку
+            "как_снято": (STYLES, {"default": STYLES[0], "tooltip": "Свет, композиция, фон и камера. «Как раньше» — ничего не добавлять"}),
         }}
 
-    RETURN_TYPES = ("INT", "INT", "INT", "STRING", "INT", "STRING")
-    RETURN_NAMES = ("ширина", "высота", "seed", "команды", "сиды", "описания")
-    OUTPUT_IS_LIST = (False, False, False, True, True, True)
+    RETURN_TYPES = ("INT", "INT", "INT", "STRING", "INT", "STRING", "STRING", "STRING", "FLOAT", "FLOAT")
+    RETURN_NAMES = ("ширина", "высота", "seed", "команды", "сиды", "описания", "промт кадра 1", "как снято", "сила апскейла", "сила лица")
+    OUTPUT_IS_LIST = (False, False, False, True, True, True, False, False, False, False)
     FUNCTION = "run"
     CATEGORY = "Карусель"
 
-    def run(self, промт, сколько, формат, seed, одежда, кадры):
+    def run(self, промт, сколько, формат, seed, одежда, кадры, как_снято=OFF):
         need = COUNTS[сколько] - 1
         shots = parse_shots(кадры)
         if len(shots) < need:
@@ -74,7 +80,9 @@ class CarouselSettings:
         keep = KEEP.format(outfit=f"The same outfit: {outfit}." if outfit else "The same outfit as in the photo.")
         w, h = FORMATS[формат]
         # описания — для апскейла и доработки лица: у каждого кадра своё, чтобы не подмешивалась поза главного
-        return (w, h, seed, [keep + s for s in shots], [seed + i + 1 for i in range(need)], [промт] + shots)
+        first = style_prompt(промт, как_снято)
+        rest = [style_prompt(s, как_снято, hero=False) for s in shots]
+        return (w, h, seed, [keep + s for s in rest], [seed + i + 1 for i in range(need)], [first] + rest, first, как_снято, *REFINE.get(как_снято, REFINE_SOFT))
 
 
 class CarouselHero:
@@ -142,6 +150,30 @@ class CarouselQuality:
         return (полное if качество == FULL else быстро,)
 
 
+class CarouselCamera:
+    """Лёгкая обработка «под камеру»: мелкий шум в тенях, мягкость объектива, засветка, цвет, сжатие."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"кадры": ("IMAGE",), "как_снято": ("STRING", {"forceInput": True}),
+                             "сила": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 2.0, "step": 0.1,
+                                                "tooltip": "0 — без обработки, 1 — обычно, 2 — вдвое сильнее. Меняется быстро, без новой генерации"})}}
+
+    RETURN_TYPES = ("IMAGE",)
+    RETURN_NAMES = ("кадры",)
+    FUNCTION = "run"
+    CATEGORY = "Карусель"
+
+    def run(self, кадры, как_снято, сила):
+        if как_снято == OFF or сила <= 0:
+            return (кадры,)
+        out = []
+        for t in кадры:
+            arr = np.clip(t.cpu().numpy() * 255.0 + 0.5, 0, 255).astype(np.uint8)
+            im = shoot(Image.fromarray(arr), как_снято, сила, seed=int(arr[::16, ::16].astype(np.int64).sum()))  # свой шум у каждого кадра
+            out.append(torch.from_numpy(np.asarray(im).astype(np.float32) / 255.0))
+        return (torch.stack(out),)
+
+
 class CarouselSave:
     """Каждая карусель — своя папка output/Carousel/001, кадры 001-01.png, 001-02.png… В каждом файле — воркфлоу."""
     INPUT_IS_LIST = True
@@ -178,7 +210,7 @@ class CarouselSave:
 
 
 NODE_CLASS_MAPPINGS = {"MKPCarouselSettings": CarouselSettings, "MKPCarouselHero": CarouselHero, "MKPCarouselJoin": CarouselJoin,
-                       "MKPCarouselQuality": CarouselQuality, "MKPCarouselSave": CarouselSave}
+                       "MKPCarouselQuality": CarouselQuality, "MKPCarouselCamera": CarouselCamera, "MKPCarouselSave": CarouselSave}
 NODE_DISPLAY_NAME_MAPPINGS = {"MKPCarouselSettings": "Карусель: настройки", "MKPCarouselHero": "Карусель: главный кадр",
                               "MKPCarouselJoin": "Карусель: собрать кадры", "MKPCarouselQuality": "Карусель: качество",
-                              "MKPCarouselSave": "Карусель: сохранить"}
+                              "MKPCarouselCamera": "Карусель: камера", "MKPCarouselSave": "Карусель: сохранить"}

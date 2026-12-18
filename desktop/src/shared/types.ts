@@ -38,6 +38,8 @@ export interface Settings {
   user_instructions?: string // «Ваши инструкции»: учитываются во всех чатах
   context_budget: number      // сколько токенов истории отправлять модели, остальное сжимается
   auto_safe_commands: boolean // команды только для чтения (ls, cat, grep, git status…) — без вопроса
+  auto_check: boolean         // после правок кода агент обязан запустить проверку проекта
+  show_thinking: boolean      // показывать рассуждение модели
   allowed_commands: string[]  // свои команды без вопроса, по началу строки: «npm test», «pytest»
   limit_chat_usd: number      // лимит расходов на один чат, 0 — без лимита
   limit_day_usd: number       // лимит расходов в день, 0 — без лимита
@@ -174,6 +176,9 @@ export interface Message {
   _stopped?: boolean        // отметка: выполнение остановлено
   _limit?: boolean          // отметка: достигнут лимит шагов
   _change?: FileChange      // какой файл изменил этот шаг (для отката)
+  _changes?: FileChange[]   // файлы, которые изменила команда или помощник
+  _data?: DataView[]        // таблицы и графики
+  _thinking?: string        // рассуждение модели перед ответом (модели оно обратно не отправляется)
   _undone?: boolean         // изменение откатили
   _id?: string
   _alts?: (Message[] | null)[] // варианты продолжения с этого сообщения (правка, повтор); null — текущий
@@ -194,7 +199,21 @@ export type MediaOp =
   | { kind: 'combine'; paths: string[]; prompt: string; model: string }
 
 /** Изменение файла агентом: backup — копия прежней версии, null — файл был создан с нуля. */
-export interface FileChange { path: string; backup: string | null }
+/** backup — копия прежней версии (null — файла не было); after — sha1 того, что оставил агент ('' — файл удалён). */
+export interface FileChange { path: string; backup: string | null; after?: string }
+
+/** Таблица или график в ленте (инструмент show_data). */
+export interface DataView {
+  title: string
+  view: 'table' | 'bar' | 'line' | 'scatter'
+  columns: string[]
+  rows: (string | number | null)[][]
+  /** всего строк в результате (в ленту попадает не больше предела) */
+  total: number
+  x?: string
+  y?: string[]
+  unit?: string
+}
 
 export interface Job {
   id: string
@@ -237,6 +256,7 @@ export interface Attachment {
   size?: number
   text?: string
   truncated?: boolean
+  table?: boolean      // в text — описание таблицы, а не содержимое
   extracted?: string
   count?: number
   tree?: string
@@ -266,6 +286,7 @@ export interface SendRequest {
 export type RunEvent =
   | { type: 'start'; chatId: string; projectId: string; chat: Chat }
   | { type: 'delta'; chatId: string; text: string }
+  | { type: 'thinking'; chatId: string; text: string; reset?: boolean }
   | { type: 'message'; chatId: string; message: Message }
   | { type: 'status'; chatId: string; status: string }
   | { type: 'output'; chatId: string; callId: string; text: string }
@@ -312,7 +333,8 @@ export interface Api {
     load(projectId: string, chatId: string): Promise<Chat | null>
     create(): Promise<Chat>
     rename(projectId: string, chatId: string, title: string): Promise<void>
-    undo(projectId: string, chatId: string, callIds: string[]): Promise<Chat | null>
+    /** skipped — файлы, которые меняли уже после агента: без force они не трогаются */
+    undo(projectId: string, chatId: string, callIds: string[], force?: boolean): Promise<{ chat: Chat; skipped: string[] } | null>
     switchAlt(projectId: string, chatId: string, index: number, alt: number): Promise<Chat | null>
     search(query: string): Promise<SearchHit[]>
     changes(projectId: string, chatId: string): Promise<ChangeSummary[]>
@@ -347,6 +369,8 @@ export interface Api {
   }
   servers: { test(server: Server): Promise<string> }
   files: {
+    resolve(projectId: string, name: string): Promise<string | null>
+    saveTable(title: string, columns: string[], rows: (string | number | null)[][]): Promise<string | null>
     read(path: string): Promise<string | null>
     mtime(path: string): Promise<number>
     artifact(html: string): Promise<string>

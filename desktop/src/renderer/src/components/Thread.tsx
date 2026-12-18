@@ -3,16 +3,18 @@ import {
   FileText, Film, FolderOpen, Globe, Hourglass, Link2, ListChecks, Loader2, Maximize2, MoreHorizontal, PauseCircle, PenLine,
   Pencil, Play, RefreshCw, Search, Server, Square, Terminal, Undo2, Upload, Volume2, VolumeX, Wallet, Wand2, Wrench, ZoomIn,
   Brain, Camera, Columns3, Image as ImageIcon, Keyboard, Layers, MousePointerClick, Plug, Sparkles, Users,
-  ScanFace,
+  BarChart3, Database, ScanFace,
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { changesOf } from '@shared/changes'
 import { money } from '@shared/pricing'
-import type { Message, ToolCall } from '@shared/types'
+import type { DataView, Message, ToolCall } from '@shared/types'
 import { animate, editMessage, imageOp, openArtifact, regenerate, rememberFact, resume, speak, switchAlt, undoChanges } from '../lib/actions'
 import { api } from '../lib/api'
 import { fileUrl, tokens, baseName } from '../lib/format'
 import { get, set, useApp, type Run } from '../lib/store'
+import { DataCard } from './DataCard'
 import { Spark } from './Lights'
 import { CopyButton, Markdown } from './Markdown'
 import { ModelPicker } from './ModelPicker'
@@ -24,6 +26,8 @@ const TOOLS: Record<string, [string, ReactNode, Kind]> = {
   read_file: ['Читаю файл', <FileText size={14} />, 'read'],
   search_files: ['Ищу в файлах', <FileSearch size={14} />, 'read'],
   find_files: ['Ищу файлы', <Search size={14} />, 'read'],
+  query_data: ['Считаю по таблице', <Database size={14} />, 'read'],
+  show_data: ['Показываю данные', <BarChart3 size={14} />, 'other'],
   write_file: ['Записываю файл', <PenLine size={14} />, 'edit'],
   edit_file: ['Правлю файл', <PenLine size={14} />, 'edit'],
   run_command: ['Выполняю команду', <Terminal size={14} />, 'run'],
@@ -88,6 +92,8 @@ function summarize(args: string): string {
     if (a.server && a.local) return `${a.local} → ${a.server}:${a.remote}`
     if (a.label && a.task) return a.label
     if (a.fact) return a.fact
+    if (a.title && a.view) return a.title
+    if (Array.isArray(a.files)) return `${a.files.map((f: string) => baseName(String(f))).join(', ')}${a.sql ? ': ' + String(a.sql).replace(/\s+/g, ' ') : ''}`
     if (typeof a.index === 'number' && a.text) return `[${a.index}] ${a.text}`
     const v = a.name && a.command ? a.name : a.command ?? a.path ?? a.query ?? a.url ?? a.pattern ?? a.id ?? Object.values(a)[0]
     return typeof v === 'string' ? v.split('\n')[0] : JSON.stringify(a)
@@ -100,6 +106,7 @@ function prettyArgs(name: string, args: string): string {
   try {
     const a = JSON.parse(args || '{}')
     if (typeof a.command === 'string') return a.command
+    if (typeof a.sql === 'string') return a.sql + (a.files ? `\n\n-- ${a.files.join(', ')}` : '')
     if (name === 'write_file' && typeof a.content === 'string') return `${a.path}\n\n${a.content}`
     return JSON.stringify(a, null, 2)
   } catch {
@@ -142,10 +149,10 @@ const Step = memo(function Step({ step, running, output, latestChange }: {
               openArtifact({ kind: 'file', path: result._change!.path, title: baseName(result._change!.path) })
             }}><Eye size={13} />Предпросмотр</span>
         )}
-        {result?._change && (result._undone
+        {result && changesOf(result).length > 0 && (result._undone
           ? <span className="step-undone">отменено</span>
           : latestChange && (
-            <span className="step-undo" role="button" title="Вернуть файл как было до этого шага"
+            <span className="step-undo" role="button" title={changesOf(result).length > 1 ? `Вернуть файлы как было до этого шага (${changesOf(result).length})` : 'Вернуть файл как было до этого шага'}
               onClick={(e) => {
                 e.stopPropagation()
                 undoChanges([call.id])
@@ -426,6 +433,8 @@ type Block =
   | { kind: 'media'; key: string; paths: string[] }
   | { kind: 'steps'; key: string; steps: StepData[] }
   | { kind: 'remember'; key: string; fact: string }
+  | { kind: 'data'; key: string; d: DataView }
+  | { kind: 'thinking'; key: string; text: string }
 
 function blocks(msgs: Message[]): Block[] {
   const results: Record<string, Message> = {}
@@ -434,6 +443,7 @@ function blocks(msgs: Message[]): Block[] {
   msgs.forEach((m, i) => {
     if (m.role !== 'assistant' || m._stopped || m._limit || m._spend) return
     const text = stripCalls(textOf(m.content))
+    if (m._thinking) out.push({ kind: 'thinking', key: `h${i}`, text: m._thinking })
     if (m._error) out.push({ kind: 'error', key: `e${i}`, text })
     else if (text) out.push({ kind: 'text', key: `t${i}`, text })
     if (m._media) out.push({ kind: 'media', key: `m${i}`, paths: m._media })
@@ -451,6 +461,7 @@ function blocks(msgs: Message[]): Block[] {
       const last = out[out.length - 1]
       if (last?.kind === 'steps') last.steps.push(...steps)
       else out.push({ kind: 'steps', key: `s${i}`, steps })
+      for (const st of steps) st.result?._data?.forEach((d, k) => out.push({ kind: 'data', key: `d${st.call.id}${k}`, d }))
     }
   })
   return out
@@ -466,14 +477,15 @@ function BotTurn({ msgs, live, run, interrupted, userIndex }: {
     const latest = new Set<string>()
     const changes: string[] = []
     for (const m of [...msgs].reverse()) {
-      if (m.role !== 'tool' || !m._change || m._undone) continue
+      const list = m.role === 'tool' && !m._undone ? changesOf(m) : []
+      if (!list.length) continue
       changes.push(m.tool_call_id!)
-      if (!seen.has(m._change.path)) latest.add(m.tool_call_id!)
-      seen.add(m._change.path)
+      if (!list.some((c) => seen.has(c.path))) latest.add(m.tool_call_id!)
+      list.forEach((c) => seen.add(c.path))
     }
     return { latest, changes }
   }, [msgs])
-  const files = useMemo(() => new Set(msgs.filter((m) => m._change && !m._undone).map((m) => m._change!.path)).size, [msgs])
+  const files = useMemo(() => new Set(msgs.filter((m) => !m._undone).flatMap(changesOf).map((c) => c.path)).size, [msgs])
   let cost: number | null = null
   const tk = [0, 0]
   const texts: string[] = []
@@ -496,10 +508,14 @@ function BotTurn({ msgs, live, run, interrupted, userIndex }: {
         if (b.kind === 'text') return <Markdown key={b.key} text={b.text} />
         if (b.kind === 'error') return <div key={b.key} className="error-card selectable"><AlertCircle size={16} /><div>{b.text}</div></div>
         if (b.kind === 'media') return <Media key={b.key} paths={b.paths} />
+        if (b.kind === 'thinking') return <Thinking key={b.key} text={b.text} />
+        if (b.kind === 'data') return <DataCard key={b.key} d={b.d} />
         if (b.kind === 'remember') return <RememberCard key={b.key} fact={b.fact} />
         return <StepGroup key={b.key} steps={b.steps} live={live && i === list.length - 1} run={run} latest={latest} />
       })}
+      {live && run?.thinking && <Thinking text={run.thinking} live={!streamText} />}
       {live && (streamText ? <Markdown text={streamText} streaming />
+        : run?.thinking ? null
         : !(lastSteps && list[list.length - 1].kind === 'steps' && (list[list.length - 1] as any).steps.some((s: StepData) => !s.result))
           && <div className="thinking"><span className="shimmer">{statusText(run?.status, run?.text)}</span></div>)}
       {!live && (interrupted === 'spend-chat' || interrupted === 'spend-day') && (
@@ -552,6 +568,23 @@ function BotTurn({ msgs, live, run, interrupted, userIndex }: {
         </div>
       )}
     </motion.div>
+  )
+}
+
+/** Рассуждение модели: пока думает — последние строки, потом свёрнуто в одну строку. */
+function Thinking({ text, live }: { text: string; live?: boolean }) {
+  const [open, setOpen] = useState(false)
+  const tail = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (live && tail.current) tail.current.scrollTop = tail.current.scrollHeight
+  }, [text, live])
+  return (
+    <div className={`thought ${open ? 'open' : ''}`}>
+      <button className="thought-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Brain size={14} /><span className={live ? 'shimmer' : ''}>{live ? 'Думаю…' : 'Рассуждение'}</span><ChevronRight size={13} className="step-chevron" />
+      </button>
+      {(open || live) && <div ref={tail} className={`thought-text selectable ${open ? '' : 'peek'}`}>{text.trim()}</div>}
+    </div>
   )
 }
 

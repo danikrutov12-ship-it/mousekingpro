@@ -42,6 +42,10 @@ export function commit(root: string, files: string[], message: string): string |
   if (!isRepo(root) || !files.length) return null
   const rel = files.filter((f) => f.startsWith(root)).map((f) => relative(root, f))
   if (!rel.length) return null
+  // только то, что git видит: игнорируемые и уже исчезнувшие файлы сорвали бы добавление остальных
+  const known = git(root, 'ls-files', '-z', '-co', '--exclude-standard', '--', ...rel.map((f) => ':(literal)' + f)).out.split('\0').filter(Boolean)
+  if (!known.length) return null
+  rel.splice(0, rel.length, ...new Set(known))
   git(root, 'add', '-A', '--', ...rel)
   if (git(root, 'diff', '--cached', '--quiet').ok) return null
   const r = git(root, 'commit', '-m', message, '--', ...rel)

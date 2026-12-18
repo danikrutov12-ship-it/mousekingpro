@@ -8,7 +8,7 @@ export interface Artifact { kind: 'html' | 'svg' | 'mermaid' | 'file'; title: st
 export type PanelTab = 'preview' | 'changes' | 'terminal' | 'files' | 'git'
 export type Panel = { tab: PanelTab; artifact?: Artifact; file?: string } | null
 
-export interface Run { text: string; status: string; outputs: Record<string, string> }
+export interface Run { text: string; thinking?: string; status: string; outputs: Record<string, string> }
 
 export type View = { page: 'chat' } | { page: 'projects' } | { page: 'gallery' } | { page: 'comfy' } | { page: 'project'; projectId: string }
 

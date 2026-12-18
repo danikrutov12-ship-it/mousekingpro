@@ -3,7 +3,9 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpat
 import { hashOf } from './gallery'
 import { basename, extname, join, relative, sep } from 'node:path'
 import type { Attachment } from '@shared/types'
+import * as data from './data'
 import { freePath } from './store'
+import { decodeText } from './textfile'
 import { defaultExtractDir, extract, humanSize, isArchive, treePreview } from './tools'
 
 const MAX_INLINE_TEXT = 30_000 // больше — агент дочитает файл сам по частям
@@ -13,6 +15,9 @@ const MIME: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
   '.bmp': 'image/bmp', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska',
 }
+
+/** таблицы крупнее — описанием (столбцы, типы, примеры), мельче — целиком */
+const SMALL_TABLE = 8_000
 
 const inside = (root: string, p: string) => p.startsWith(root + sep)
 
@@ -60,12 +65,38 @@ export async function prepare(srcPath: string, rootPath: string): Promise<Attach
     Object.assign(att, { kind: 'archive', extracted: relative(root, target), count, tree: treePreview(target, 80) })
   } else if (IMAGE_EXT.has(ext)) att.kind = 'image'
   else if (VIDEO_EXT.has(ext)) att.kind = 'video'
-  else {
-    const data = readFileSync(dest).subarray(0, MAX_INLINE_TEXT + 1)
-    if (!data.subarray(0, 8192).includes(0)) {
+  else if (data.TABLES.has(ext) && (data.DOCS.has(ext) || ext.startsWith('.db') || ext.startsWith('.sqlite') || att.size! > SMALL_TABLE)) {
+    // таблица: модели нужны её устройство и предупреждения, а не первые тысячи строк
+    try {
+      att.text = data.describe((await data.query([dest], undefined, 0)).tables)
       att.kind = 'text'
-      att.truncated = data.length > MAX_INLINE_TEXT
-      att.text = data.subarray(0, MAX_INLINE_TEXT).toString('utf-8')
+      att.table = true
+    } catch (e) {
+      att.text = `Не удалось прочитать: ${(e as Error).message}`
+      att.kind = 'text'
+    }
+  } else if (data.DOCS.has(ext)) {
+    try {
+      const full = await data.text(dest)
+      Object.assign(att, { kind: 'text', truncated: full.length > MAX_INLINE_TEXT, text: full.slice(0, MAX_INLINE_TEXT) })
+    } catch (e) {
+      Object.assign(att, { kind: 'text', text: `Не удалось прочитать: ${(e as Error).message}` })
+    }
+  } else {
+    const head = readFileSync(dest).subarray(0, MAX_INLINE_TEXT + 1)
+    if (!head.subarray(0, 8192).includes(0)) {
+      att.kind = 'text'
+      att.truncated = head.length > MAX_INLINE_TEXT
+      // граница могла разрезать букву — убираем её обломок, чтобы кодировка определилась верно
+      let part = head.subarray(0, MAX_INLINE_TEXT)
+      if (att.truncated) for (let cut = 0; cut < 4; cut++) {
+        const t = decodeText(head.subarray(0, MAX_INLINE_TEXT - cut))
+        if (t.encoding === 'utf-8') {
+          part = head.subarray(0, MAX_INLINE_TEXT - cut)
+          break
+        }
+      }
+      att.text = decodeText(part).text
     }
   }
   return att
@@ -76,6 +107,7 @@ export function notes(list: Attachment[], vision = false): string {
   return list.map((a) => {
     switch (a.kind) {
       case 'text':
+        if (a.table) return `[Таблица ${a.rel} (${humanSize(a.size || 0)}). Здесь только её устройство; данные, суммы и выборки — через query_data.]\n${a.text}`
         return `<file path="${a.rel}">\n${a.text}${a.truncated ? '\n[файл обрезан — дочитай через read_file]' : ''}\n</file>`
       case 'archive':
         return `[Архив ${a.name} сохранён как ${a.rel} и распакован в ${a.extracted}/ (${a.count} файлов):\n${a.tree}]`

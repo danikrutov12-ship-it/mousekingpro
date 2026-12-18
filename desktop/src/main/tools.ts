@@ -3,6 +3,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import {
   copyFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync,
 } from 'node:fs'
+import { readFile as readAsync, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { Readable } from 'node:stream'
@@ -10,12 +11,15 @@ import { pipeline } from 'node:stream/promises'
 import { createTwoFilesPatch } from 'diff'
 import { parse, type HTMLElement, type Node as HNode } from 'node-html-parser'
 import yauzl from 'yauzl'
-import type { FileChange, Server } from '@shared/types'
+import type { DataView, FileChange, Server } from '@shared/types'
 import { APP_DIR } from './config'
 import * as browser from './browser'
+import * as data from './data'
 import * as faces from './faces'
 import * as firefox from './firefox'
 import { COMMAND_ENV, getJob, jobLog, startJob, stopJob } from './jobs'
+import { applyEdits, EditError, likeFile, readText, writeText as writeAs, type Edit, type TextFile } from './textfile'
+import * as tree from './tree'
 import { isWin, killTree, SHELL_NAME, shellArgv, spawnOpts, which } from './platform'
 
 export const MAX_OUTPUT = 30_000
@@ -49,7 +53,7 @@ export interface ToolContext {
   /** поиск по смыслу в коде проекта */
   semantic?(query: string, k: number): Promise<string>
   /** поручить подзадачу помощнику */
-  delegate?(task: string, label: string): Promise<string>
+  delegate?(task: string, label: string, ctx: ToolContext): Promise<string>
   /** клики и ввод в браузере без вопроса */
   browserAuto?: boolean
   /** счётчики вызовов за один ответ агента (общий объект для всех шагов) */
@@ -60,6 +64,8 @@ export interface ToolContext {
   output?(chunk: string): void
   /** агент изменил файл — запоминаем, чтобы можно было откатить */
   changed?(change: FileChange): void
+  /** таблица или график в ленте у этого шага */
+  show?(view: DataView): void
   /** danger — почему действие опасно; такие запросы не разрешаются автоматически «для всего чата» */
   approve(title: string, details: string, danger?: string): Promise<boolean>
   search?: (query: string, limit: number) => Promise<string>
@@ -77,6 +83,13 @@ const outsideNote = (ctx: ToolContext, p: string) => (inside(ctx.root, p) ? '' :
 
 export function truncate(text: string, limit = MAX_OUTPUT): string {
   return text.length <= limit ? text : text.slice(0, limit) + `\n... [обрезано, всего ${text.length} символов]`
+}
+
+/** Длинный вывод команды: начало и конец, середина пропущена. */
+export function ends(text: string, limit = MAX_OUTPUT): string {
+  if (text.length <= limit) return text
+  const head = Math.floor(limit * 0.3)
+  return text.slice(0, head) + `\n... [пропущено ${text.length - limit} символов] ...\n` + text.slice(head - limit)
 }
 
 export function humanSize(n: number): string {
@@ -185,22 +198,51 @@ function listDir(ctx: ToolContext, a: { path?: string; depth?: number }) {
   return `${base}\n` + (lines.join('\n') || '(пусто)')
 }
 
-function readFile(ctx: ToolContext, a: { path: string; offset?: number; limit?: number }) {
+// какими агент видел файлы в этом чате: если файл с тех пор изменили, перезаписывать его вслепую нельзя
+const seen = new Map<string, string>()
+const stamp = (p: string) => {
+  const st = statSync(p)
+  return `${st.size}:${st.mtimeMs}`
+}
+const remember = (ctx: ToolContext, p: string) => {
+  if (seen.size > 5000) seen.clear()
+  seen.set(ctx.chatId + '\0' + p, stamp(p))
+}
+const changedSince = (ctx: ToolContext, p: string) => {
+  const was = seen.get(ctx.chatId + '\0' + p)
+  return was ? was !== stamp(p) : null // null — не читали
+}
+
+async function readFile(ctx: ToolContext, a: { path: string; offset?: number; limit?: number }) {
   const p = resolvePath(ctx, a.path)
   if (!existsSync(p) || !statSync(p).isFile()) throw new ToolError(`Файл не найден: ${p}`)
   const size = statSync(p).size
-  if (size > 50 * 1024 * 1024) throw new ToolError(`Файл слишком большой (${humanSize(size)})`)
-  const data = readFileSync(p)
-  if (isBinary(data)) return `Бинарный файл ${p} (${humanSize(data.length)}), как текст не читается.`
-  const lines = data.toString('utf-8').split(/\r?\n/)
+  let body: string
+  if (data.DOCS.has(data.extOf(p))) body = await data.text(p, ctx.signal)
+  else {
+    if (size > 50 * 1024 * 1024) throw new ToolError(`Файл слишком большой (${humanSize(size)})` + (data.TABLES.has(data.extOf(p)) ? ' — используй query_data' : ''))
+    const raw = readFileSync(p)
+    const utf16 = (raw[0] === 0xff && raw[1] === 0xfe) || (raw[0] === 0xfe && raw[1] === 0xff)
+    if (utf16) body = new TextDecoder(raw[0] === 0xff ? 'utf-16le' : 'utf-16be').decode(raw)
+    else if (isBinary(raw)) return `Бинарный файл ${p} (${humanSize(raw.length)}), как текст не читается.` + (data.TABLES.has(data.extOf(p)) ? ' Это база данных: используй query_data.' : '')
+    else body = readText(p).text
+  }
+  remember(ctx, p)
+  const lines = body.split(/\r?\n/)
   if (lines.length && lines[lines.length - 1] === '') lines.pop()
   const offset = Math.max(1, Number(a.offset ?? 1))
   const limit = Math.max(1, Math.min(Number(a.limit ?? 2000), 5000))
-  const chunk = lines.slice(offset - 1, offset - 1 + limit)
-  let out = chunk.map((line, i) => `${String(i + offset).padStart(5)}\t${line}`).join('\n')
-  const rest = lines.length - (offset - 1 + chunk.length)
-  if (rest > 0) out += `\n... [ещё ${rest} строк, продолжи с offset=${offset + chunk.length}]`
-  return truncate(out || '(пустой файл)')
+  // режем по целым строкам и честно говорим, с какой продолжать
+  const shown: string[] = []
+  let chars = 0
+  for (const line of lines.slice(offset - 1, offset - 1 + limit)) {
+    const l = `${String(shown.length + offset).padStart(5)}\t${line.length > 4000 ? line.slice(0, 4000) + ` … [строка обрезана, в ней ${line.length} символов]` : line}`
+    if (shown.length && chars + l.length > MAX_OUTPUT) break
+    shown.push(l)
+    chars += l.length + 1
+  }
+  const rest = lines.length - (offset - 1 + shown.length)
+  return (shown.join('\n') || '(пустой файл)') + (rest > 0 ? `\n... [ещё ${rest} строк, продолжи с offset=${offset + shown.length}]` : '')
 }
 
 /** Копия файла до изменения (для отката); null — файла не было. */
@@ -213,47 +255,60 @@ function snapshot(ctx: ToolContext, p: string): FileChange {
   return { path: p, backup }
 }
 
-const writeText = (p: string, text: string) => {
+/** Записать файл и отметить изменение для отката. */
+function store(ctx: ToolContext, p: string, text: string, as?: TextFile) {
+  const change = snapshot(ctx, p)
   mkdirSync(dirname(p), { recursive: true })
-  writeFileSync(p, text, 'utf-8')
+  writeAs(p, text, as)
+  remember(ctx, p)
+  ctx.changed?.({ ...change, after: tree.sha1(readFileSync(p)) })
 }
 
 async function writeFile(ctx: ToolContext, a: { path: string; content: string }) {
   const p = resolvePath(ctx, a.path)
   if (existsSync(p) && statSync(p).isDirectory()) throw new ToolError(`Это папка: ${p}`)
   const exists = existsSync(p)
-  const details = exists ? makeDiff(readFileSync(p, 'utf-8'), a.content, rel(ctx, p)) : a.content
+  let old: TextFile | undefined
+  let content = String(a.content)
+  if (exists) {
+    const stale = changedSince(ctx, p)
+    if (stale == null) throw new ToolError(`Файл ${p} уже есть, а ты его не читал. Сначала прочитай (read_file), потом перезаписывай — или правь через edit_file.`)
+    if (stale) throw new ToolError(`Файл ${p} изменился после того, как ты его читал (пользователь или команда). Прочитай заново и учти эти изменения.`)
+    old = readText(p)
+    content = likeFile(content, old)
+  }
+  const was = exists ? stamp(p) : ''
+  const details = old ? makeDiff(old.text, content, rel(ctx, p)) : content
   const title = (exists ? 'Перезаписать файл' : 'Создать файл') + `: ${p}` + outsideNote(ctx, p)
   if (!(await ctx.approve(title, truncate(details, 20_000)))) return DENIED
-  const change = snapshot(ctx, p)
-  writeText(p, a.content)
-  ctx.changed?.(change)
-  return `Файл записан: ${p} (${a.content.split('\n').length} строк)`
+  if ((existsSync(p) ? stamp(p) : '') !== was) throw new ToolError(`Пока ждали разрешения, файл ${p} изменили. Прочитай его заново.`)
+  store(ctx, p, content, old)
+  return `Файл записан: ${p} (${content.split('\n').length} строк)`
 }
 
-async function editFile(ctx: ToolContext, a: { path: string; old_string: string; new_string: string; replace_all?: boolean }) {
+async function editFile(ctx: ToolContext, a: { path: string; old_string?: string; new_string?: string; replace_all?: boolean; edits?: Edit[] }) {
   const p = resolvePath(ctx, a.path)
   if (!existsSync(p) || !statSync(p).isFile()) throw new ToolError(`Файл не найден: ${p}`)
-  if (!a.old_string) throw new ToolError('old_string пустой. Для нового файла используй write_file.')
-  const text = readFileSync(p, 'utf-8')
-  const count = text.split(a.old_string).length - 1
-  if (count === 0) {
-    throw new ToolError('old_string не найден. Прочитай файл заново и скопируй фрагмент точно, с отступами, без номеров строк.')
+  const edits = Array.isArray(a.edits) && a.edits.length ? a.edits : [{ old_string: a.old_string ?? '', new_string: a.new_string ?? '', replace_all: a.replace_all }]
+  if (edits.some((e) => typeof e?.old_string !== 'string' || typeof e?.new_string !== 'string')) throw new ToolError('У каждой правки должны быть old_string и new_string')
+  const apply = () => {
+    const f = readText(p)
+    try {
+      return { f, ...applyEdits(f, edits) }
+    } catch (e) {
+      throw e instanceof EditError ? new ToolError(e.message) : e
+    }
   }
-  if (count > 1 && !a.replace_all) {
-    throw new ToolError(`old_string встречается ${count} раз. Добавь контекст или укажи replace_all=true.`)
-  }
-  const next = a.replace_all ? text.split(a.old_string).join(a.new_string) : text.replace(a.old_string, () => a.new_string)
-  if (!(await ctx.approve(`Изменить файл: ${p}${outsideNote(ctx, p)}`, truncate(makeDiff(text, next, rel(ctx, p)), 20_000)))) {
-    return DENIED
-  }
-  const change = snapshot(ctx, p)
-  writeText(p, next)
-  ctx.changed?.(change)
-  return `Файл изменён: ${p} (замен: ${a.replace_all ? count : 1})`
+  const first = apply()
+  const stale = changedSince(ctx, p)
+  if (!(await ctx.approve(`Изменить файл: ${p}${outsideNote(ctx, p)}`, truncate(makeDiff(first.f.text, first.text, rel(ctx, p)), 20_000)))) return DENIED
+  // пока ждали разрешения, файл могли сохранить в редакторе: накладываем правку на свежую версию
+  const next = apply()
+  store(ctx, p, next.text, next.f)
+  return `Файл изменён: ${p} (замен: ${next.count})` + (stale ? '\nС прошлого чтения файл менял кто-то ещё — эти изменения сохранены. Если работаешь с ним дальше, прочитай заново.' : '')
 }
 
-function searchFiles(ctx: ToolContext, a: { pattern: string; path?: string; glob?: string; ignore_case?: boolean }) {
+async function searchFiles(ctx: ToolContext, a: { pattern: string; path?: string; glob?: string; ignore_case?: boolean }) {
   const base = resolvePath(ctx, a.path)
   let rx: RegExp
   try {
@@ -263,27 +318,33 @@ function searchFiles(ctx: ToolContext, a: { pattern: string; path?: string; glob
   }
   const globRx = a.glob ? globToRegex(a.glob) : null
   const results: string[] = []
-  outer: for (const f of iterFiles(base)) {
-    if (globRx && !globRx.test(basename(f))) continue
-    let data: Buffer
+  const scan = async (f: string): Promise<string[]> => {
+    let raw: Buffer
     try {
-      if (statSync(f).size > 2_000_000) continue
-      data = readFileSync(f)
+      if ((await stat(f)).size > 2_000_000) return []
+      raw = await readAsync(f)
     } catch {
-      continue
+      return []
     }
-    if (isBinary(data.subarray(0, 4096))) continue
-    const lines = data.toString('utf-8').split(/\r?\n/)
-    for (let i = 0; i < lines.length; i++) {
-      if (rx.test(lines[i])) {
-        results.push(`${rel(ctx, f)}:${i + 1}: ${lines[i].trim().slice(0, 300)}`)
-        if (results.length >= MAX_MATCHES) {
-          results.push(`... [показаны первые ${MAX_MATCHES} совпадений]`)
-          break outer
-        }
-      }
-    }
+    if (isBinary(raw.subarray(0, 4096))) return []
+    return raw.toString('utf-8').split(/\r?\n/).flatMap((l, i) => (rx.test(l) ? [`${rel(ctx, f)}:${i + 1}: ${l.trim().slice(0, 300)}`] : []))
   }
+  // читаем пачками: быстрее, чем по одному, и окно программы не замирает
+  const flush = async (batch: string[]) => {
+    for (const r of await Promise.all(batch.map(scan))) results.push(...r)
+  }
+  let batch: string[] = []
+  for (const f of iterFiles(base)) {
+    if (ctx.signal.aborted) return 'Отменено пользователем.'
+    if (globRx && !globRx.test(a.glob!.includes('/') ? relative(base, f).split(sep).join('/') : basename(f))) continue
+    batch.push(f)
+    if (batch.length < 32) continue
+    await flush(batch)
+    batch = []
+    if (results.length >= MAX_MATCHES) break
+  }
+  if (results.length < MAX_MATCHES) await flush(batch)
+  if (results.length > MAX_MATCHES) results.splice(MAX_MATCHES, Infinity, `... [показаны первые ${MAX_MATCHES} совпадений]`)
   return truncate(results.join('\n') || 'Совпадений нет.')
 }
 
@@ -303,6 +364,83 @@ function findFiles(ctx: ToolContext, a: { pattern: string; path?: string }) {
     }
   }
   return results.join('\n') || 'Ничего не найдено.'
+}
+
+// ---------------------------------------------------------------- таблицы и графики
+
+const tablePaths = (ctx: ToolContext, files: unknown) => (Array.isArray(files) ? files : files ? [files] : []).map((f) => {
+  const p = resolvePath(ctx, String(f))
+  if (!existsSync(p) || !statSync(p).isFile()) throw new ToolError(`Файл не найден: ${p}`)
+  return p
+})
+
+async function queryData(ctx: ToolContext, a: { files: string[]; sql?: string; save_as?: string }) {
+  const files = tablePaths(ctx, a.files)
+  if (!files.length) throw new ToolError('Укажи files — таблицы для запроса')
+  let target = ''
+  if (a.save_as) {
+    if (!a.sql) throw new ToolError('Для save_as нужен sql')
+    target = resolvePath(ctx, a.save_as)
+    if (!/\.(xlsx|csv)$/i.test(target)) throw new ToolError('save_as: поддерживаются .xlsx и .csv')
+  }
+  const r = await data.query(files, a.sql, target ? 1_000_000 : 100, ctx.signal).catch(async (e) => {
+    if (!a.sql || ctx.signal.aborted) throw new ToolError((e as Error).message)
+    // ошибка в запросе: сразу показываем, какие таблицы и столбцы есть на самом деле
+    const info = await data.query(files, undefined, 0, ctx.signal).catch(() => null)
+    throw new ToolError(`${(e as Error).message}${info ? '\n\n' + data.describe(info.tables) : ''}`)
+  })
+  if (!a.sql) return truncate(data.describe(r.tables) || 'В файлах нет таблиц')
+  const notes = r.tables.flatMap((t) => t.notes.map((n) => `- ${t.name}: ${n}`))
+  let out = `Строк в результате: ${r.total}${r.total > 100 ? ' (показаны первые 100)' : ''}\n` + data.markdown(r.columns, r.rows.slice(0, 100)) +
+    (notes.length ? `\n\nВнимание к данным:\n${notes.join('\n')}` : '')
+  if (target) {
+    if (!(await ctx.approve(`${existsSync(target) ? 'Перезаписать' : 'Создать'} таблицу: ${target}${outsideNote(ctx, target)}`, `Строк: ${r.total}, столбцов: ${r.columns.length}\n\n${a.sql}`))) return DENIED
+    const change = snapshot(ctx, target)
+    mkdirSync(dirname(target), { recursive: true })
+    await data.exportTable(target, basename(target).replace(/\.\w+$/, ''), r.columns, r.rows)
+    ctx.changed?.({ ...change, after: tree.sha1(readFileSync(target)) })
+    out += `\n\nСохранено: ${target}`
+  }
+  return truncate(out)
+}
+
+const MAX_SHOWN = 2000
+async function showData(ctx: ToolContext, a: { title: string; view?: DataView['view']; files?: string[]; sql?: string; columns?: string[]; rows?: (string | number | null)[][]; x?: string; y?: string[] | string; unit?: string }) {
+  if (!ctx.show) return 'Показ таблиц здесь недоступен — приведи данные в ответе.'
+  const view = a.view || 'table'
+  if (!['table', 'bar', 'line', 'scatter'].includes(view)) throw new ToolError('view: table, bar, line или scatter')
+  let columns: string[]
+  let rows: (string | number | null)[][]
+  let total: number
+  if (a.sql) {
+    const r = await data.query(tablePaths(ctx, a.files), a.sql, MAX_SHOWN, ctx.signal).catch((e) => {
+      throw new ToolError((e as Error).message)
+    })
+    ;({ columns, rows, total } = r)
+  } else {
+    if (!Array.isArray(a.columns) || !Array.isArray(a.rows)) throw new ToolError('Нужны files и sql — либо columns и rows')
+    columns = a.columns.map(String)
+    rows = a.rows.slice(0, MAX_SHOWN).map((r) => columns.map((_, i) => (r?.[i] == null ? null : typeof r[i] === 'number' ? r[i] : String(r[i]))))
+    total = a.rows.length
+  }
+  if (!rows.length) throw new ToolError('Запрос не вернул строк — показывать нечего')
+  let x: string | undefined
+  let y: string[] | undefined
+  if (view !== 'table') {
+    x = a.x || columns[0]
+    y = (Array.isArray(a.y) ? a.y : a.y ? [a.y] : columns.filter((c, i) => c !== x && rows.some((r) => typeof r[i] === 'number'))).map(String)
+    const missing = [x, ...y].filter((c) => !columns.includes(c))
+    if (missing.length) throw new ToolError(`Нет столбцов ${missing.join(', ')}. Есть: ${columns.join(', ')}`)
+    const text = y.filter((c) => !rows.some((r) => typeof r[columns.indexOf(c)] === 'number'))
+    if (!y.length || text.length) throw new ToolError(`Для графика нужны числовые столбцы${text.length ? `, а ${text.join(', ')} — текст` : ''}`)
+    if (y.length > (view === 'scatter' ? 3 : 8)) throw new ToolError(`Слишком много рядов (${y.length}): оставь главные или сгруппируй остальные в «Прочее»`)
+    if (view === 'bar' && rows.length > 40) throw new ToolError(`Для столбцов слишком много категорий (${rows.length}, предел 40): возьми самые крупные или view=line`)
+    if (view === 'scatter' && !rows.every((r) => r[columns.indexOf(x!)] == null || typeof r[columns.indexOf(x!)] === 'number')) throw new ToolError('Для scatter столбец x должен быть числовым')
+    if (total > rows.length) throw new ToolError(`Точек слишком много (${total}, предел ${MAX_SHOWN}): сгруппируй данные в запросе`)
+  }
+  ctx.show({ title: String(a.title || 'Данные'), view, columns, rows, total, x, y, ...(a.unit ? { unit: String(a.unit) } : {}) })
+  return `Показано пользователю: «${a.title}» (${view}, строк: ${rows.length}${total > rows.length ? ` из ${total}` : ''}). Не повторяй эти данные таблицей в ответе — напиши вывод.\n` +
+    data.markdown(columns, rows.slice(0, 20)) + (rows.length > 20 ? `\n… ещё ${rows.length - 20} строк` : '')
 }
 
 // ---------------------------------------------------------------- команды
@@ -386,8 +524,10 @@ function execute_(ctx: ToolContext, argv: string[], timeout: number, extraEnv: R
     const chunks: Buffer[] = []
     let size = 0
     const collect = (b: Buffer) => {
-      if (size < MAX_OUTPUT * 4) chunks.push(b)
+      // ошибки сборки и тестов — в конце вывода: держим и начало, и хвост
+      chunks.push(b)
       size += b.length
+      while (size > MAX_OUTPUT * 16 && chunks.length > 8) size -= chunks.splice(4, 1)[0].length
       ctx.output?.(ctx.mask(b.toString('utf-8')))
     }
     proc.stdout.on('data', collect)
@@ -404,7 +544,7 @@ function execute_(ctx: ToolContext, argv: string[], timeout: number, extraEnv: R
       clearTimeout(timer)
       ctx.signal.removeEventListener('abort', onAbort)
       const text = ctx.mask(Buffer.concat(chunks).toString('utf-8'))
-      done(truncate(`${status || `Код выхода: ${code}`}\n${text}`.trimEnd()))
+      done(ends(`${status || `Код выхода: ${code}`}\n${text}`.trimEnd()))
     })
     proc.on('error', (e) => done(`Ошибка запуска: ${e.message}`))
   })
@@ -416,7 +556,14 @@ async function runCommand(ctx: ToolContext, a: { command: string; timeout?: numb
     const danger = dangerOf(a.command)
     if (!(await ctx.approve(`Выполнить команду: в папке ${ctx.root}`, a.command, danger || undefined))) return DENIED
   }
-  return execute_(ctx, shellArgv(a.command), timeout)
+  // команды только для чтения файлов не меняют — снимок нужен остальным
+  const tracked = !isSafeCommand(a.command, []) && await tree.snapshot(ctx.root).catch(() => false)
+  const result = await execute_(ctx, shellArgv(a.command), timeout)
+  if (!tracked) return result
+  const { list, note } = await tree.changes(ctx.root, ctx.chatId).catch(() => ({ list: [], note: '' }))
+  list.forEach((c) => ctx.changed?.(c))
+  const names = list.slice(0, 15).map((c) => `${!c.backup ? '+' : c.after === '' ? '-' : '~'} ${rel(ctx, c.path)}`)
+  return result + (names.length ? `\n[Команда изменила файлы:\n${names.join('\n')}${list.length > 15 ? `\n… и ещё ${list.length - 15}` : ''}]` : '') + (note ? `\n[${note}]` : '')
 }
 
 // ---------------------------------------------------------------- серверы
@@ -921,7 +1068,7 @@ async function semanticSearch(ctx: ToolContext, a: { query: string; k?: number }
 
 async function delegateTask(ctx: ToolContext, a: { task: string; label?: string }) {
   if (!ctx.delegate) return 'Помощники недоступны внутри помощника — сделай это сам.'
-  return ctx.delegate(String(a.task), a.label || String(a.task).slice(0, 50))
+  return ctx.delegate(String(a.task), a.label || String(a.task).slice(0, 50), ctx)
 }
 
 function rememberFact(_ctx: ToolContext, a: { fact: string }) {
@@ -974,13 +1121,24 @@ type ToolFn = (ctx: ToolContext, args: any) => string | Promise<string>
 export const TOOLS: Record<string, [ToolFn, ReturnType<typeof schema>]> = {
   list_dir: [listDir, schema('list_dir', 'List files and folders as a tree. Relative paths are resolved against the project folder.',
     { path: { ...S, description: "Folder path, default '.'" }, depth: { ...I, description: 'Tree depth 1-5, default 2' } }, [])],
-  read_file: [readFile, schema('read_file', 'Read a text file. Returns lines prefixed with line numbers (the numbers are not part of the file).',
+  read_file: [readFile, schema('read_file', 'Read a text file, PDF, Word (.docx) or Excel (.xlsx). Returns lines prefixed with line numbers (the numbers are not part of the file). ' +
+    'To calculate or search in a table use query_data instead.',
     { path: S, offset: { ...I, description: 'First line, 1-based' }, limit: { ...I, description: 'Max lines, default 2000' } }, ['path'])],
   write_file: [writeFile, schema('write_file', 'Create a file or overwrite it completely. Requires user approval.',
     { path: S, content: { ...S, description: 'Full new file content' } }, ['path', 'content'])],
-  edit_file: [editFile, schema('edit_file', 'Replace an exact text fragment in a file. old_string must match exactly and be unique ' +
-    'unless replace_all is true. Requires user approval.',
-    { path: S, old_string: S, new_string: S, replace_all: B }, ['path', 'old_string', 'new_string'])],
+  edit_file: [editFile, schema('edit_file', 'Replace exact text fragments in a file. old_string must match exactly and be unique ' +
+    'unless replace_all is true. For several changes in one file pass them all in edits: they are applied in order, all or none. Requires user approval.',
+    { path: S, old_string: S, new_string: S, replace_all: B,
+      edits: { type: 'array', description: 'Several replacements at once (instead of old_string/new_string)', items: { type: 'object', properties: { old_string: S, new_string: S, replace_all: B }, required: ['old_string', 'new_string'] } } }, ['path'])],
+  query_data: [queryData, schema('query_data', 'Run SQL (SQLite dialect, read-only) over CSV, Excel and SQLite files. ALWAYS use it for sums, averages, counts, ' +
+    'filtering, joins and comparisons in tables: never calculate from text by yourself. First call it without sql to see tables, columns, types and warnings. ' +
+    'Quote names that have spaces: "Сумма заказа". LIKE and lower() understand Cyrillic. save_as writes the full result to .xlsx or .csv (requires user approval).',
+    { files: { type: 'array', items: S, description: 'Paths to .csv, .tsv, .xlsx, .db, .sqlite' }, sql: { ...S, description: 'SELECT or WITH query; omit to see the structure' }, save_as: S }, ['files'])],
+  show_data: [showData, schema('show_data', 'Show the user an interactive table or chart in the chat (they can save it to Excel). Data comes from files + sql, or from columns + rows. ' +
+    'bar — compare categories, line — change over time, scatter — relation of two numbers. Values with different units need separate charts.',
+    { title: { ...S, description: 'Short title that says what is shown' }, view: { type: 'string', enum: ['table', 'bar', 'line', 'scatter'] }, files: { type: 'array', items: S }, sql: S,
+      columns: { type: 'array', items: S }, rows: { type: 'array', items: { type: 'array', items: {} } },
+      x: { ...S, description: 'Column for categories or the horizontal axis' }, y: { type: 'array', items: S, description: 'Numeric columns' }, unit: { ...S, description: 'Unit of the values: ₽, шт, %' } }, ['title', 'view'])],
   search_files: [searchFiles, schema('search_files', 'Search file contents with a regular expression (like grep).',
     { pattern: S, path: S, glob: { ...S, description: "Filename filter, e.g. '*.py'" }, ignore_case: B }, ['pattern'])],
   find_files: [findFiles, schema('find_files', "Find files by name pattern, e.g. '*.py' or 'src/*.js'.",
@@ -1079,6 +1237,9 @@ export const TOOLS: Record<string, [ToolFn, ReturnType<typeof schema>]> = {
   download_file: [downloadFile, schema('download_file', 'Download a file from a URL to a path. Requires user approval.',
     { url: S, path: S }, ['url', 'path'])],
 }
+
+/** Только читают и не спрашивают разрешения: соседние вызовы из одного шага выполняются одновременно. */
+export const PARALLEL = new Set(['list_dir', 'read_file', 'search_files', 'find_files', 'semantic_search', 'web_search', 'fetch_url'])
 
 export const SCHEMAS = Object.values(TOOLS).map(([, s]) => s)
 

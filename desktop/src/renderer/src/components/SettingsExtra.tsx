@@ -239,6 +239,16 @@ export function SafeCommands({ settings }: { settings: Settings }) {
           <span>ls, cat, grep, find, git status/log/diff и подобные выполняются сразу — без окна разрешения</span></div>
         <button className={`switch ${settings.auto_safe_commands ? 'on' : ''}`} />
       </div>
+      <div className="toggle-row" onClick={() => saveSettings({ auto_check: !settings.auto_check })}>
+        <div className="t"><b>Проверять код после правок</b>
+          <span>Если агент изменил код и не запустил тесты, проверку типов или сборку проекта, программа напомнит ему это сделать</span></div>
+        <button className={`switch ${settings.auto_check ? 'on' : ''}`} />
+      </div>
+      <div className="toggle-row" onClick={() => saveSettings({ show_thinking: !settings.show_thinking })}>
+        <div className="t"><b>Показывать рассуждение модели</b>
+          <span>Ход мыслей перед ответом, свёрнутый в одну строку. Есть не у всех моделей</span></div>
+        <button className={`switch ${settings.show_thinking ? 'on' : ''}`} />
+      </div>
       <div className="field">
         <label>Свои команды без вопроса</label>
         <textarea className="textarea mono" style={{ minHeight: 90 }} value={text} placeholder={'npm test\npytest\nnpm run build'}

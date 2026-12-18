@@ -27,6 +27,8 @@ export const DEFAULTS: Settings = {
   sidebar: true,
   context_budget: 200_000,
   auto_safe_commands: true,
+  auto_check: true,
+  show_thinking: true,
   allowed_commands: [],
   limit_chat_usd: 0,
   limit_day_usd: 0,

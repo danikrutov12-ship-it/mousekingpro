@@ -4,7 +4,8 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   main: {
-    build: { externalizeDeps: true },
+    // data-worker — отдельный процесс для документов и таблиц (main/data.ts)
+    build: { externalizeDeps: true, rollupOptions: { input: { index: resolve('src/main/index.ts'), 'data-worker': resolve('src/main/data-worker.ts') } } },
     resolve: { alias: { '@shared': resolve('src/shared') } },
   },
   preload: {

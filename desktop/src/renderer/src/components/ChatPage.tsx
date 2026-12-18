@@ -5,6 +5,7 @@ import type { Mode } from '@shared/types'
 import { applySuggestion, closePanel, newChat, openChanges, openProject, renameChat, saveSettings, togglePanel } from '../lib/actions'
 import { api } from '../lib/api'
 import { greeting } from '../lib/format'
+import { changesOf } from '@shared/changes'
 import { useApp } from '../lib/store'
 import { Composer, ModeSwitch } from './Composer'
 import { JobsButton } from './Jobs'
@@ -33,7 +34,7 @@ const SUGGESTIONS: Record<Mode, [ReactNode, string, string][]> = {
 
 /** Кнопка «Изменения (N)»: сколько файлов агент поменял в этом чате. */
 function ChangesButton() {
-  const count = useApp((s) => new Set((s.current?.chat.messages || []).filter((m) => m._change && !m._undone).map((m) => m._change!.path)).size)
+  const count = useApp((s) => new Set((s.current?.chat.messages || []).filter((m) => !m._undone).flatMap(changesOf).map((c) => c.path)).size)
   const open = useApp((s) => s.panel?.tab === 'changes')
   if (!count) return null
   return (

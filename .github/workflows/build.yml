@@ -40,6 +40,9 @@ jobs:
       - name: Проверка типов
         run: npm run typecheck
 
+      - name: Тесты
+        run: npm test
+
       - name: Сборка
         run: npx electron-vite build
 

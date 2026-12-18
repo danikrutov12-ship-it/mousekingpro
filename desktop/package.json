@@ -10,6 +10,8 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "eval": "vitest run --config eval/vitest.config.ts",
     "dist": "electron-vite build && electron-builder --linux AppImage --publish never",
     "dist:win": "electron-vite build && electron-builder --win nsis --publish never",
     "release": "electron-vite build && electron-builder --publish always"
@@ -18,9 +20,13 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "diff": "^9.0.0",
     "electron-updater": "^6.8.11",
+    "mammoth": "^1.13.1",
     "node-html-parser": "^9.0.6",
     "onnxruntime-web": "^1.31.1",
     "openai": "^7.50.0",
+    "read-excel-file": "^9.3.29",
+    "unpdf": "^3.1.0",
+    "write-excel-file": "^4.1.19",
     "ws": "^8.22.1",
     "yauzl": "^3.4.0"
   },
@@ -48,6 +54,7 @@
     "shiki": "^4.6.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.5",
+    "vitest": "^5.1.2",
     "web-ext": "^10.8.0"
   },
   "desktopName": "mouse-king-pro.desktop",

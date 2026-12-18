@@ -393,10 +393,18 @@ export async function resume(ignoreLimit = false) {
 export async function undoChanges(callIds: string[]) {
   const { current } = get()
   if (!current) return
-  const chat = await api.chats.undo(current.projectId, current.chat.id, callIds)
+  let r = await api.chats.undo(current.projectId, current.chat.id, callIds)
+  if (r?.skipped.length) {
+    const names = r.skipped.slice(0, 6).map((p) => '• ' + baseName(p)).join('\n') + (r.skipped.length > 6 ? `\n… и ещё ${r.skipped.length - 6}` : '')
+    if (confirm(`Эти файлы меняли уже после агента:\n${names}\n\nВсё равно вернуть их к прежнему виду? Более поздние правки пропадут.`)) {
+      r = await api.chats.undo(current.projectId, current.chat.id, callIds, true)
+    }
+  }
+  const chat = r?.chat
   if (chat) {
     set((s) => (s.current?.chat.id === chat.id ? { current: { ...s.current, chat } } : {}))
-    toast(callIds.length > 1 ? 'Изменения отменены' : 'Изменение отменено', 'ok')
+    if (r!.skipped.length) toast(`Не отменено: ${r!.skipped.map(baseName).slice(0, 3).join(', ')} — изменены после агента`)
+    else toast(callIds.length > 1 ? 'Изменения отменены' : 'Изменение отменено', 'ok')
   }
 }
 
@@ -407,6 +415,7 @@ export function stop() {
 
 // дельты стрима копим и отдаём интерфейсу раз в кадр
 const pending: Record<string, string> = {}
+const pendingThoughts: Record<string, string> = {}
 let frame = 0
 function flushDeltas() {
   frame = 0
@@ -415,6 +424,10 @@ function flushDeltas() {
     for (const [id, text] of Object.entries(pending)) {
       if (runs[id]) runs[id] = { ...runs[id], text: runs[id].text + text }
       delete pending[id]
+    }
+    for (const [id, text] of Object.entries(pendingThoughts)) {
+      if (runs[id]) runs[id] = { ...runs[id], thinking: (runs[id].thinking || '') + text }
+      delete pendingThoughts[id]
     }
     return { runs }
   })
@@ -437,10 +450,20 @@ function onRunEvent(e: RunEvent) {
       pending[e.chatId] = (pending[e.chatId] || '') + e.text
       if (!frame) frame = requestAnimationFrame(flushDeltas)
       break
+    case 'thinking':
+      if (e.reset) {
+        delete pendingThoughts[e.chatId]
+        set((s) => (s.runs[e.chatId] ? { runs: { ...s.runs, [e.chatId]: { ...s.runs[e.chatId], thinking: '' } } } : {}))
+        break
+      }
+      pendingThoughts[e.chatId] = (pendingThoughts[e.chatId] || '') + e.text
+      if (!frame) frame = requestAnimationFrame(flushDeltas)
+      break
     case 'message':
       if (e.message.role === 'assistant') {
         delete pending[e.chatId]
-        set((s) => (s.runs[e.chatId] ? { runs: { ...s.runs, [e.chatId]: { ...s.runs[e.chatId], text: '' } } } : {}))
+        delete pendingThoughts[e.chatId]
+        set((s) => (s.runs[e.chatId] ? { runs: { ...s.runs, [e.chatId]: { ...s.runs[e.chatId], text: '', thinking: '' } } } : {}))
       }
       patchChat(e.chatId, (c) => ({ ...c, messages: [...c.messages, e.message] }))
       break
@@ -464,6 +487,7 @@ function onRunEvent(e: RunEvent) {
       break
     case 'done':
       delete pending[e.chatId]
+      delete pendingThoughts[e.chatId]
       set((s) => {
         const runs = { ...s.runs }
         delete runs[e.chatId]

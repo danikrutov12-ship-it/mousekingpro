@@ -32,7 +32,10 @@ import { isWin, which } from './platform'
 import * as updater from './updater'
 import { isReferenceModel, MAX_REFERENCE_IMAGES } from '@shared/video'
 import * as runpod from './runpod'
+import { changesOf } from '@shared/changes'
+import * as data from './data'
 import * as faces from './faces'
+import * as tree from './tree'
 import * as loras from './loras'
 import * as comfylab from './comfylab'
 import * as s3 from './s3'
@@ -332,6 +335,7 @@ async function runAgent(req: SendRequest, settings: Settings, project: Project, 
     const run = new AgentRun(settings, project, chat.messages, req.model, {
       spendBlock: () => spendBlock(settings, chat, req.ignoreLimit),
       delta: (text) => emit({ type: 'delta', chatId: chat.id, text }),
+      thinking: (text, reset) => emit({ type: 'thinking', chatId: chat.id, text, reset }),
       output: (callId, text) => emit({ type: 'output', chatId: chat.id, callId, text }),
       message: push,
       status,
@@ -380,7 +384,7 @@ async function runAgent(req: SendRequest, settings: Settings, project: Project, 
       await run.run()
     } finally {
       if (gitOn) {
-        const changed = chat.messages.slice(before).filter((m) => m._change && !m._undone).map((m) => m._change!.path)
+        const changed = chat.messages.slice(before).filter((m) => !m._undone).flatMap(changesOf).map((c) => c.path)
         const ask = [...chat.messages].reverse().find((m) => m.role === 'user' && !m._hidden)
         const subject = String(ask?._display ?? ask?.content ?? '').split('\n')[0].slice(0, 72) || chat.title
         if (changed.length) git.commit(root, [...new Set(changed)], `Venice: ${subject}`)
@@ -593,22 +597,27 @@ function handlers() {
     store.deleteChat(pid, cid)
     rmSync(join(APP_DIR, 'backups', cid), { recursive: true, force: true })
   })
-  h('chats:undo', (_e, pid: string, cid: string, callIds: string[]) => {
+  h('chats:undo', async (_e, pid: string, cid: string, callIds: string[], force?: boolean) => {
     // откатываем изменения файлов в обратном порядке: от последнего к первому
     const chat = store.loadChat(pid, cid)
     if (!chat) return null
     const ids = new Set(callIds)
+    const skipped = new Set<string>()
     for (const m of [...chat.messages].reverse()) {
-      if (m.role !== 'tool' || !m._change || m._undone || !ids.has(m.tool_call_id || '')) continue
-      const { path, backup } = m._change
-      if (backup) {
-        mkdirSync(dirname(path), { recursive: true })
-        copyFileSync(backup, path)
-      } else rmSync(path, { force: true })
+      if (m.role !== 'tool' || m._undone || !ids.has(m.tool_call_id || '')) continue
+      const list = changesOf(m)
+      if (!list.length) continue
+      // файл правили уже после агента — без подтверждения не трогаем ни его, ни более ранние версии
+      const busy = force ? [] : (await Promise.all(list.map(async (c) => (skipped.has(c.path) || !(await tree.untouched(c)) ? c.path : '')))).filter(Boolean)
+      if (busy.length) {
+        busy.forEach((p) => skipped.add(p))
+        continue
+      }
+      for (const c of list) await tree.restore(c)
       m._undone = true
     }
     store.saveChat(pid, chat)
-    return chat
+    return { chat, skipped: [...skipped] }
   })
 
   h('chats:switchAlt', (_e, pid: string, cid: string, index: number, alt: number) => {
@@ -631,12 +640,14 @@ function handlers() {
     const chat = store.loadChat(pid, cid)
     const map = new Map<string, { path: string; backup: string | null; callIds: string[]; undone: boolean }>()
     for (const m of chat?.messages || []) {
-      if (m.role !== 'tool' || !m._change) continue
-      const e = map.get(m._change.path)
-      if (!e) map.set(m._change.path, { path: m._change.path, backup: m._change.backup, callIds: m._undone ? [] : [m.tool_call_id!], undone: !!m._undone })
-      else if (!m._undone) {
-        e.callIds.push(m.tool_call_id!)
-        e.undone = false
+      if (m.role !== 'tool') continue
+      for (const c of changesOf(m)) {
+        const e = map.get(c.path)
+        if (!e) map.set(c.path, { path: c.path, backup: c.backup, callIds: m._undone ? [] : [m.tool_call_id!], undone: !!m._undone })
+        else if (!m._undone) {
+          e.callIds.push(m.tool_call_id!)
+          e.undone = false
+        }
       }
     }
     return [...map.values()]
@@ -674,6 +685,26 @@ function handlers() {
     } catch {
       return null
     }
+  })
+  /** «src/app.ts:42» из ответа агента → полный путь, если такой файл есть в проекте */
+  h('files:resolve', (_e, pid: string, name: string) => {
+    const project = store.project(pid)
+    const p = name.replace(/:\d+(-\d+)?$/, '')
+    if (!project || !p) return null
+    const full = resolve(store.expand(project.folder), p.startsWith('~') ? store.expand(p) : p)
+    try {
+      return statSync(full).isFile() ? full : null
+    } catch {
+      return null
+    }
+  })
+  /** таблицу из ленты — в Excel или CSV */
+  h('files:saveTable', async (_e, title: string, columns: string[], rows: (string | number | null)[][]) => {
+    const r = await dialog.showSaveDialog(win!, { title: 'Сохранить таблицу', defaultPath: join(app.getPath('downloads'), (title.replace(/[\\/:*?"<>|]/g, ' ').trim().slice(0, 80) || 'Данные') + '.xlsx'),
+      filters: [{ name: 'Excel', extensions: ['xlsx'] }, { name: 'CSV', extensions: ['csv'] }] })
+    if (r.canceled || !r.filePath) return null
+    await data.exportTable(r.filePath, title, columns, rows)
+    return r.filePath
   })
   h('files:mtime', (_e, p: string) => {
     try {

@@ -43,7 +43,7 @@ const api: Api = {
   } as Api['jobs'],
   secrets: { list: call('secrets:list'), set: call('secrets:set'), remove: call('secrets:remove'), available: call('secrets:available') } as Api['secrets'],
   servers: { test: call('servers:test') } as Api['servers'],
-  files: { read: call('files:read'), mtime: call('files:mtime'), artifact: call('files:artifact') } as Api['files'],
+  files: { read: call('files:read'), mtime: call('files:mtime'), resolve: call('files:resolve'), saveTable: call('files:saveTable'), artifact: call('files:artifact') } as Api['files'],
   voice: { speak: call('voice:speak'), transcribe: call('voice:transcribe'), voices: call('voice:voices'), models: call('voice:models') } as Api['voice'],
   spend: call('spend') as Api['spend'],
   install: call('install') as Api['install'],

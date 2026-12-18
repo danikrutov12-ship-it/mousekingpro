@@ -79,6 +79,12 @@ npx electron-vite build               # сборка в desktop/out
   Копия владельца на Linux работает из исходников и обновляется через `git pull`.
 - Текущая версия — в `desktop/package.json` (`"version"`).
 
+## Проверки
+
+- `cd desktop && npm run typecheck && npm test` — перед каждым коммитом (без сети и денег).
+- `npm run eval` — задания на настоящих моделях, тратит баланс Venice владельца: запускать после заметных изменений агента, с `EVAL_BUDGET`.
+- В регулярных выражениях JavaScript `\b` и `\w` не работают с кириллицей.
+
 ## Частые ловушки
 
 - Хранилище интерфейса — на `useSyncExternalStore` (`renderer/src/lib/store.ts`): селектор `useApp(...)`

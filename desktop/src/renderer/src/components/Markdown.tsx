@@ -3,8 +3,9 @@ import { memo, useEffect, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { HighlighterCore } from 'shiki/core'
-import { openArtifact } from '../lib/actions'
+import { openArtifact, openFile } from '../lib/actions'
 import { api } from '../lib/api'
+import { get } from '../lib/store'
 
 // Подсветка кода: shiki с JS-движком регулярных выражений, языки грузятся по требованию.
 let highlighter: Promise<HighlighterCore> | null = null
@@ -104,7 +105,39 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
   )
 }
 
+// «src/app.ts:42» в ответе: если такой файл есть в проекте — открывается по щелчку
+const FILE = /^[^\s<>|"'*?]*[\w)\]]\.[a-z][a-z0-9]{0,7}(:\d+(-\d+)?)?$/i
+const resolved = new Map<string, Promise<string | null>>()
+function resolveFile(name: string): Promise<string | null> {
+  const pid = get().current?.projectId
+  if (!pid || !FILE.test(name)) return Promise.resolve(null)
+  const key = pid + '\0' + name
+  let p = resolved.get(key)
+  if (!p) {
+    if (resolved.size > 2000) resolved.clear()
+    resolved.set(key, p = api.files.resolve(pid, name))
+    // файла пока нет — может появиться позже, не запоминаем
+    p.then((r) => r || resolved.delete(key), () => resolved.delete(key))
+  }
+  return p
+}
+
+function InlineCode({ children }: { children?: ReactNode }) {
+  const name = typeof children === 'string' ? children : ''
+  const [path, setPath] = useState<string | null>(null)
+  useEffect(() => {
+    let alive = true
+    setPath(null)
+    if (name && FILE.test(name)) resolveFile(name).then((p) => alive && setPath(p))
+    return () => {
+      alive = false
+    }
+  }, [name])
+  return path ? <code className="file-link" role="button" title={`Открыть ${path}`} onClick={() => openFile(path)}>{children}</code> : <code>{children}</code>
+}
+
 const components = {
+  code: InlineCode,
   pre: ({ children }: { children?: ReactNode }) => {
     const child: any = Array.isArray(children) ? children[0] : children
     const cls: string = child?.props?.className || ''
@@ -114,7 +147,9 @@ const components = {
   a: ({ href, children }: { href?: string; children?: ReactNode }) => (
     <a onClick={(e) => {
       e.preventDefault()
-      if (href) api.shell.external(href)
+      if (!href) return
+      if (/^[a-z][a-z\d+.-]+:/i.test(href)) api.shell.external(href)
+      else resolveFile(decodeURIComponent(href).replace(/#L(\d+).*$/, ':$1')).then((p) => p && openFile(p))
     }} title={href}>{children}</a>
   ),
 }

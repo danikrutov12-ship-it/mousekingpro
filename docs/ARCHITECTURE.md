@@ -71,6 +71,11 @@ desktop/src/
 | `comfylab.ts` | ComfyUI-лаборатория: под RunPod с полным ComfyUI на сетевом диске (worker/comfylab), запуск/остановка, состояние, результаты |
 | `loras.ts` | свои LoRA на диске RunPod: список с архитектурой, загрузка, удаление |
 | `faces.ts` | сравнение лиц на компьютере (SCRFD + ArcFace через onnxruntime-web), скачивание моделей, инструмент `compare_faces` |
+| `data.ts` + `data-worker.ts` | текст из PDF/Word/Excel, SQL (встроенный `node:sqlite`) по CSV/Excel/SQLite, запись .xlsx/.csv — отдельным процессом на каждый запрос, зависший снимается |
+| `tree.ts` | снимок папки проекта до команды и сравнение после: откат файлов, изменённых командой (`<APP_DIR>/trees`) |
+| `textfile.ts` | правка текста без потери кодировки (UTF-8/Windows-1251), BOM и переносов строк |
+| `rules.ts` | AGENTS.md/CLAUDE.md проекта для системного промпта, поиск команд проверки, предупреждение об обращениях к ИИ в чужом тексте |
+| `thinking.ts` | отделяет `<think>…</think>` от ответа в потоке |
 | `s3.ts` | S3 RunPod с подписью SigV4 (диск с моделями, LoRA и результатами лаборатории) |
 
 ## Интерфейс (`desktop/src/renderer/src`)

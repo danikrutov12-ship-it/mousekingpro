@@ -71,7 +71,8 @@ export interface GalleryItem {
   prompt: string
   model?: string
   params?: Record<string, any>
-  source: 'generate' | 'upscale' | 'background' | 'edit' | 'combine' | 'local' | 'own' | 'batch' | 'video'
+  source: 'generate' | 'upscale' | 'background' | 'edit' | 'combine' | 'local' | 'own' | 'batch' | 'video' | 'comfy'
+  group?: string       // серия из ComfyUI (карусель): «Carousel/006@2026-12-17»
   parent?: string      // id версии, из которой сделана эта
   projectId?: string
   chatId?: string
@@ -83,6 +84,7 @@ export interface GalleryItem {
   aliases?: string[]   // другие пути к тому же файлу (повторные вложения)
 }
 
+export interface ComfySync { busy: boolean; done: number; total: number; error?: string }
 export interface SavedPrompt { id: string; title: string; text: string }
 export interface RefSet { id: string; name: string; paths: string[] }
 export interface EditModel { id: string; name: string; price: number | null; max: number; uncensored: boolean }
@@ -423,8 +425,6 @@ export interface Api {
     /** скопировать ссылку со встроенным ключом входа */
     labLink(): Promise<void>
     labFiles(): Promise<{ workflows: string[]; outputs: { key: string; name: string; size: number; modified: number }[] }>
-    /** скачать результаты в папку проекта (generated/comfy) и открыть её */
-    labDownload(keys: string[]): Promise<string>
     onLab(cb: (p: { text: string }) => void): () => void
     onLoraProgress(cb: (p: { name: string; done: number; total: number }) => void): () => void
   }
@@ -440,6 +440,15 @@ export interface Api {
   }
   fs: { tree(dir: string): Promise<{ name: string; path: string; dir: boolean }[]>; write(path: string, text: string): Promise<void> }
   compare(text: string, models: string[]): Promise<CompareResult[]>
+  /** результаты ComfyUI-лаборатории в галерее и очистка её диска (main/comfysync.ts) */
+  comfy: {
+    state(): Promise<ComfySync & { ready: boolean }>
+    sync(): Promise<number>
+    pick(keys: string[]): Promise<void>
+    cleanInfo(): Promise<{ saved: { count: number; size: number }; other: { count: number; size: number; folders: string[] } }>
+    clean(other: boolean): Promise<{ count: number; size: number; failed: number }>
+    onSync(cb: (s: ComfySync & { changed: boolean }) => void): () => void
+  }
   gallery: {
     list(): Promise<GalleryItem[]>
     update(id: string, patch: Partial<GalleryItem>): Promise<void>

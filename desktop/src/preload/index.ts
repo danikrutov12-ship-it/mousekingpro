@@ -60,7 +60,7 @@ const api: Api = {
   } as Api['firefox'],
   runpod: { status: call('runpod:status'), spend: call('runpod:spend'), setKey: call('runpod:setKey'), removeKey: call('runpod:removeKey'),
     s3: call('runpod:s3'), setS3: call('runpod:setS3'), removeS3: call('runpod:removeS3'),
-    lab: call('lab:state'), labStart: call('lab:start'), labStop: call('lab:stop'), labOpen: call('lab:open'), labLink: call('lab:link'), labFiles: call('lab:files'), labDownload: call('lab:download'),
+    lab: call('lab:state'), labStart: call('lab:start'), labStop: call('lab:stop'), labOpen: call('lab:open'), labLink: call('lab:link'), labFiles: call('lab:files'),
     onLab: (cb: (p: any) => void) => {
       const fn = (_e: unknown, p: any) => cb(p)
       ipcRenderer.on('lab:progress', fn)
@@ -92,6 +92,14 @@ const api: Api = {
   },
   fs: { tree: call('fs:tree'), write: call('fs:write') } as Api['fs'],
   compare: call('compare') as Api['compare'],
+  comfy: {
+    state: call('comfy:state'), sync: call('comfy:sync'), pick: call('comfy:pick'), cleanInfo: call('comfy:cleanInfo'), clean: call('comfy:clean'),
+    onSync: (cb: (s: any) => void) => {
+      const fn = (_: unknown, s: any) => cb(s)
+      ipcRenderer.on('comfy:sync', fn)
+      return () => ipcRenderer.removeListener('comfy:sync', fn)
+    },
+  } as Api['comfy'],
   gallery: {
     list: call('gallery:list'), update: call('gallery:update'), remove: call('gallery:remove'), op: call('gallery:op'),
     describe: call('gallery:describe'), enhance: call('gallery:enhance'), saveImage: call('gallery:saveImage'),

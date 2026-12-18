@@ -39,6 +39,9 @@ async function findPod(key: string): Promise<Pod | null> {
   return (d.myself?.pods || []).find((p: Pod) => p.name === NAME) || null
 }
 
+/** Под лаборатории существует (за него идёт оплата). */
+export const isOn = async (key: string) => !!(await findPod(key))
+
 export async function state(key: string): Promise<ComfyLabState> {
   const pod = await findPod(key)
   if (!pod) return { status: 'off' }
@@ -102,10 +105,4 @@ export async function files(cfg: s3.S3Cfg) {
     outputs: out.filter((o) => /\.(png|jpe?g|webp|mp4|webm)$/i.test(o.key)).sort((a, b) => b.modified - a.modified)
       .map((o) => ({ key: o.key, name: o.key.slice('comfylab/output/'.length), size: o.size, modified: o.modified })),
   }
-}
-
-/** Скачать результат с диска в папку на компьютере. */
-export async function download(cfg: s3.S3Cfg, key: string, dest: string) {
-  if (!key.startsWith('comfylab/output/') || key.includes('..')) throw new Error('Можно скачивать только результаты лаборатории')
-  await s3.download(cfg, key, dest)
 }

@@ -34,8 +34,14 @@ async function req(cfg: S3Cfg, method: string, key: string, opts: { query?: Reco
   headers.authorization = `AWS4-HMAC-SHA256 Credential=${cfg.access}/${scope}, SignedHeaders=${names.join(';')}, Signature=${sig}`
   delete headers.host
   if (opts.range) headers.range = `bytes=${opts.range[0]}-${opts.range[1]}`
-  const r = await fetch(`${cfg.endpoint}${path}${q ? '?' + q : ''}`, {
+  const ask = () => fetch(`${cfg.endpoint}${path}${q ? '?' + q : ''}`, {
     method, headers, body: opts.body as BodyInit | undefined, signal: AbortSignal.timeout(opts.timeout ?? 300_000),
+  })
+  // соединение не установилось — для чтения пробуем ещё раз (повтор безопасен)
+  const r = await ask().catch(async (e) => {
+    if (method !== 'GET' || (e as Error).name === 'TimeoutError') throw e
+    await new Promise((ok) => setTimeout(ok, 1500))
+    return ask()
   })
   if (!r.ok) {
     const text = await r.text().catch(() => '')
@@ -106,6 +112,9 @@ export async function download(cfg: S3Cfg, key: string, dest: string) {
 }
 
 export const remove = (cfg: S3Cfg, key: string) => req(cfg, 'DELETE', key).then(() => {}).catch(() => {})
+
+/** Удалить файл; ошибка — если не получилось. */
+export const drop = (cfg: S3Cfg, key: string) => req(cfg, 'DELETE', key, { timeout: 60_000 }).then(() => {})
 
 /** Ключ подходит, если файл читается. */
 export const probe = (cfg: S3Cfg, key: string) => req(cfg, 'GET', key, { timeout: 30_000 }).then((r) => r.arrayBuffer()).then(() => {})

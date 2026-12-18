@@ -69,6 +69,7 @@ desktop/src/
 | `runpod.ts` | клиент RunPod: Serverless (`call`, `endpointByName`), GraphQL (`gql`, `account`), диск с моделями (`volumeS3`), расходы |
 | `blend.ts` | «Сохранять исходник»: совмещение генерации с исходным фото, перенос только изменённого |
 | `comfylab.ts` | ComfyUI-лаборатория: под RunPod с полным ComfyUI на сетевом диске (worker/comfylab), запуск/остановка, состояние, результаты |
+| `comfysync.ts` | результаты лаборатории с диска RunPod — сами в галерею (вкладка «ComfyUI»); «Очистить диск Комфи» |
 | `loras.ts` | свои LoRA на диске RunPod: список с архитектурой, загрузка, удаление |
 | `faces.ts` | сравнение лиц на компьютере (SCRFD + ArcFace через onnxruntime-web), скачивание моделей, инструмент `compare_faces` |
 | `data.ts` + `data-worker.ts` | текст из PDF/Word/Excel, SQL (встроенный `node:sqlite`) по CSV/Excel/SQLite, запись .xlsx/.csv — отдельным процессом на каждый запрос, зависший снимается |

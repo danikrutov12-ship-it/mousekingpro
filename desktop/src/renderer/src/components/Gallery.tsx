@@ -11,6 +11,7 @@ import { api } from '../lib/api'
 import { ago, fileUrl, baseName } from '../lib/format'
 import { get, set, useApp } from '../lib/store'
 import { BatchDialog } from './Batch'
+import { CleanButton, ComfyStatus } from './ComfyGallery'
 import { Header } from './ChatPage'
 import { ImageEditor } from './ImageEditor'
 import { MaskEditor } from './MaskEditor'
@@ -19,11 +20,11 @@ import { Modal } from './Modal'
 
 const SOURCE: Record<GalleryItem['source'], string> = {
   generate: 'сгенерирована', upscale: 'увеличена', background: 'без фона', edit: 'правка', combine: 'объединение',
-  local: 'ручная правка', own: 'своё фото', batch: 'пакетная обработка', video: 'видео',
+  local: 'ручная правка', own: 'своё фото', batch: 'пакетная обработка', video: 'видео', comfy: 'ComfyUI',
 }
 export const isVideo = (path: string) => /\.(mp4|webm|mov|mkv)$/i.test(path)
 const FILTERS: [string, string, (i: GalleryItem) => boolean][] = [
-  ['all', 'Все', () => true], ['fav', 'Избранное', (i) => !!i.favorite], ['gen', 'Сгенерированные', (i) => i.source === 'generate'],
+  ['all', 'Все', () => true], ['fav', 'Избранное', (i) => !!i.favorite], ['comfy', 'ComfyUI', (i) => i.source === 'comfy'], ['gen', 'Сгенерированные', (i) => i.source === 'generate'],
   ['edits', 'Правки и версии', (i) => !!i.parent && !isVideo(i.path)], ['own', 'Свои фото', (i) => i.source === 'own'], ['video', 'Видео', (i) => i.source === 'video' || isVideo(i.path)],
 ]
 
@@ -39,7 +40,11 @@ function useGallery() {
     const on = () => setItems(galleryCache)
     window.addEventListener('gallery', on)
     reloadGallery()
-    return () => window.removeEventListener('gallery', on)
+    const off = api.comfy.onSync((s) => s.changed && reloadGallery())
+    return () => {
+      off()
+      window.removeEventListener('gallery', on)
+    }
   }, [])
   return items
 }
@@ -344,9 +349,25 @@ export function GalleryPage() {
   const list = useMemo(() => {
     const f = FILTERS.find(([k]) => k === filter)![2]
     const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-    return items.filter((i) => f(i) && (!project || i.projectId === project) &&
+    return items.filter((i) => f(i) && (!project || filter === 'comfy' || i.projectId === project) &&
       words.every((w) => `${i.prompt} ${i.model || ''} ${baseName(i.path)}`.toLowerCase().includes(w)))
   }, [items, q, filter, project])
+  // вкладка ComfyUI: серии (карусели) вместе и по порядку кадров, остальное — по дням
+  const sections = useMemo(() => {
+    if (filter !== 'comfy') return [{ key: 'all', title: '', items: list }]
+    const map = new Map<string, { key: string; title: string; items: GalleryItem[] }>()
+    for (const it of list) {
+      const date = new Date(it.created * 1000)
+      const day = date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) })
+      const series = it.group?.split('@')[0]
+      const key = it.group || 'day:' + date.toDateString()
+      const [name, num] = series ? [series.split('/').slice(0, -1).join('/'), series.split('/').pop()] : []
+      if (!map.has(key)) map.set(key, { key, title: series ? `${name === 'Carousel' ? 'Карусель' : name} ${num} · ${day}` : day, items: [] })
+      map.get(key)!.items.push(it)
+    }
+    for (const s of map.values()) if (!s.key.startsWith('day:')) s.items.sort((a, b) => baseName(a.path).localeCompare(baseName(b.path), undefined, { numeric: true }))
+    return [...map.values()]
+  }, [list, filter])
   const toggle = (id: string) => setSel((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
   const chosen = sel.map((id) => items.find((i) => i.id === id)!).filter(Boolean)
   return (
@@ -369,43 +390,50 @@ export function GalleryPage() {
             <div className="search-box" style={{ margin: 0, flex: 1 }}><Search size={16} />
               <input placeholder="Поиск по описанию, модели, имени файла…" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
-            <select className="input" style={{ width: 200 }} value={project} onChange={(e) => setProject(e.target.value)}>
+            {filter !== 'comfy' && <select className="input" style={{ width: 200 }} value={project} onChange={(e) => setProject(e.target.value)}>
               <option value="">Все проекты</option>
               <option value={get().defaultProject?.id}>Общий</option>
               {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
+            </select>}
+            {filter === 'comfy' && <CleanButton />}
           </div>
           <div className="chips-row" style={{ margin: '12px 0 16px' }}>
             {FILTERS.map(([k, l]) => <button key={k} className={`filter ${filter === k ? 'on' : ''}`} onClick={() => setFilter(k)}>{l}</button>)}
             <span className="sub" style={{ marginLeft: 'auto' }}>{list.length} из {items.length}</span>
           </div>
-          {!items.length ? (
+          {filter === 'comfy' && <ComfyStatus empty={!list.length && !q} />}
+          {filter === 'comfy' && !list.length ? null : !items.length ? (
             <div className="empty-state"><div className="big"><Images size={30} /></div><h3>Здесь будут все ваши картинки и видео</h3>
               <p>Сгенерированные, увеличенные, отредактированные и видео — из всех чатов.<br />Свои фото можно обработать пачкой: кнопка «Пакетная обработка».</p></div>
           ) : (
-            <div className="gallery-grid">
-              {list.map((it, n) => (
-                <motion.button key={it.id} className={`g-item ${sel.includes(it.id) ? 'sel' : ''}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: Math.min(n, 30) * 0.015 }} onClick={() => (selecting ? toggle(it.id) : setOpen(it))}>
-                  {isVideo(it.path) ? (
-                    <>
-                      {/* превью — первый кадр; при наведении видео проигрывается без звука */}
-                      <video src={fileUrl(it.path) + '#t=0.1'} muted loop playsInline preload="metadata"
-                        onMouseEnter={(e) => e.currentTarget.play().catch(() => {})}
-                        onMouseLeave={(e) => {
-                          e.currentTarget.pause()
-                          e.currentTarget.currentTime = 0.1
-                        }} />
-                      <span className="g-play"><Play size={13} fill="currentColor" /></span>
-                    </>
-                  ) : <img src={fileUrl(it.path)} loading="lazy" draggable={false} />}
-                  {it.favorite && <span className="g-fav"><Heart size={13} fill="currentColor" /></span>}
-                  {it.parent && !isVideo(it.path) && <span className="g-badge">{SOURCE[it.source]}</span>}
-                  {selecting && <span className={`g-check ${sel.includes(it.id) ? 'on' : ''}`}>{sel.includes(it.id) && <Check size={14} />}</span>}
-                  {!selecting && it.prompt && <span className="g-cap">{it.prompt}</span>}
-                </motion.button>
-              ))}
-            </div>
+            sections.map((sec) => (
+              <div key={sec.key} className="g-section">
+                {sec.title && <h3>{sec.title}<span>{sec.items.length}</span></h3>}
+                <div className="gallery-grid">
+                  {sec.items.map((it, n) => (
+                    <motion.button key={it.id} className={`g-item ${sel.includes(it.id) ? 'sel' : ''}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: Math.min(n, 30) * 0.015 }} onClick={() => (selecting ? toggle(it.id) : setOpen(it))}>
+                      {isVideo(it.path) ? (
+                        <>
+                          {/* превью — первый кадр; при наведении видео проигрывается без звука */}
+                          <video src={fileUrl(it.path) + '#t=0.1'} muted loop playsInline preload="metadata"
+                            onMouseEnter={(e) => e.currentTarget.play().catch(() => {})}
+                            onMouseLeave={(e) => {
+                              e.currentTarget.pause()
+                              e.currentTarget.currentTime = 0.1
+                            }} />
+                          <span className="g-play"><Play size={13} fill="currentColor" /></span>
+                        </>
+                      ) : <img src={fileUrl(it.path)} loading="lazy" draggable={false} />}
+                      {it.favorite && <span className="g-fav"><Heart size={13} fill="currentColor" /></span>}
+                      {it.parent && !isVideo(it.path) && <span className="g-badge">{SOURCE[it.source]}</span>}
+                      {selecting && <span className={`g-check ${sel.includes(it.id) ? 'on' : ''}`}>{sel.includes(it.id) && <Check size={14} />}</span>}
+                      {!selecting && it.prompt && <span className="g-cap">{it.prompt}</span>}
+                    </motion.button>
+                  ))}
+                </div>
+              </div>
+            ))
           )}
         </div>
       </div>
@@ -420,10 +448,11 @@ export function GalleryPage() {
               reloadGallery()
             }}><Heart size={15} />В избранное</button>
             <button className="btn danger" onClick={async () => {
+              const comfy = chosen.filter((i) => i.source === 'comfy').length
               await api.gallery.remove(sel, false)
               setSel([])
               reloadGallery()
-              toast('Убрано из галереи (файлы остались на диске)', 'ok')
+              toast(!comfy ? 'Убрано из галереи (файлы остались на диске)' : comfy === chosen.length ? 'Удалено с компьютера: файлы в корзине' : 'Убрано из галереи. Фото из ComfyUI — в корзине, остальные файлы остались', 'ok')
             }}><Trash2 size={15} />Убрать</button>
             <button className="icon-btn" onClick={() => setSel([])}><X size={16} /></button>
           </motion.div>

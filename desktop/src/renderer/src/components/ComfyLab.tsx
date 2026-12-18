@@ -1,12 +1,13 @@
 // «ComfyUI»: своя лаборатория на RunPod — полный интерфейс ComfyUI в браузере, свои воркфлоу и LoRA.
 // Запуск/остановка, видеокарта и цена, автовыключение при простое, воркфлоу в меню и результаты с диска.
-import { Copy, Download, ExternalLink, FlaskConical, Loader2, Play, RefreshCw, Square, Upload } from 'lucide-react'
+import { Copy, ExternalLink, Images, FlaskConical, Loader2, Play, RefreshCw, Square, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { ComfyLabState } from '@shared/types'
 import { saveSettings, toast } from '../lib/actions'
 import { api } from '../lib/api'
 import { useApp } from '../lib/store'
 import { Header } from './ChatPage'
+import { CleanButton } from './ComfyGallery'
 
 const errText = (e: unknown) => String((e as Error)?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 const mins = (s: number) => {
@@ -134,13 +135,15 @@ export function ComfyLabPage() {
             <h4>Результаты</h4>
             <span className="sub">{files ? `${files.outputs.length} файлов на диске (comfylab/output)` : ''}</span>
             <span style={{ flex: 1 }} />
-            {sel.length > 0 && <button className="btn" onClick={() => run('Скачиваю…', async () => {
-              const dir = await api.runpod.labDownload(sel)
-              toast(`Скачано в ${dir}`, 'ok')
+            {sel.length > 0 && <button className="btn" onClick={() => run('Забираю в галерею…', async () => {
+              await api.comfy.pick(sel)
+              toast('Готово: фото в галерее, вкладка «ComfyUI»', 'ok')
               setSel([])
-            })}><Download size={14} />Скачать ({sel.length})</button>}
+            })}><Images size={14} />Забрать в галерею ({sel.length})</button>}
+            <CleanButton onDone={loadFiles} />
             <button className="icon-btn sm" title="Обновить" onClick={loadFiles}><RefreshCw size={13} /></button>
           </div>
+          <div className="sub">Новые фото и видео сами появляются в галерее, вкладка «ComfyUI».</div>
           <ul className="lab-list lab-out">
             {(files?.outputs || []).slice(0, 60).map((o) => (
               <li key={o.key}>

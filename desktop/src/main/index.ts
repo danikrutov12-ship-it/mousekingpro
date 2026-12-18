@@ -38,6 +38,7 @@ import * as faces from './faces'
 import * as tree from './tree'
 import * as loras from './loras'
 import * as comfylab from './comfylab'
+import * as comfysync from './comfysync'
 import * as s3 from './s3'
 import { setServerSecrets, sshAuth } from './tools'
 import { explain, Venice } from './venice'
@@ -911,10 +912,15 @@ function handlers() {
   h('lab:state', () => (secrets.get('app:runpod') ? comfylab.state(labKey()) : { status: 'off' as const }))
   h('lab:start', async () => {
     const o = loadSettings().comfylab || {}
-    return comfylab.start(labKey(), await bucket(), { mode: o.mode || 'max', idleMin: o.idleMin || 60, maxHours: o.maxHours || 8 },
+    const started = await comfylab.start(labKey(), await bucket(), { mode: o.mode || 'max', idleMin: o.idleMin || 60, maxHours: o.maxHours || 8 },
       (text) => win && !win.isDestroyed() && win.webContents.send('lab:progress', { text }))
+    pokeSync()
+    return started
   })
-  h('lab:stop', () => comfylab.stop(labKey()))
+  h('lab:stop', async () => {
+    await comfylab.stop(labKey())
+    pokeSync()
+  })
   h('lab:open', async () => {
     const s = await comfylab.state(labKey())
     if (!s.podId) throw new Error('Лаборатория не запущена')
@@ -927,14 +933,20 @@ function handlers() {
     clipboard.writeText(comfylab.openUrl(s.podId))
   })
   h('lab:files', async () => comfylab.files(await bucket()))
-  h('lab:download', async (_e, keys: string[]) => {
-    const cfg = await bucket()
-    const dir = join(store.expand(store.defaultProject().folder), 'generated', 'comfy')
-    mkdirSync(dir, { recursive: true })
-    for (const k of keys) await comfylab.download(cfg, k, join(dir, basename(k)))
-    shell.openPath(dir)
-    return dir
+  // результаты — сами в галерею (main/comfysync.ts)
+  const comfyDir = () => join(store.expand(store.defaultProject().folder), 'generated', 'comfy')
+  const hasDisk = () => !!secrets.get('app:runpod') && !!secrets.get('app:runpod-s3')
+  comfysync.setListener((s, changed) => win && !win.isDestroyed() && win.webContents.send('comfy:sync', { ...s, changed }))
+  const pokeSync = process.env.VA_SHOT && !process.env.VA_COMFY ? () => {} : comfysync.start({ cfg: () => (hasDisk() ? bucket() : null), dir: comfyDir, running: () => comfylab.isOn(labKey()) })
+  h('comfy:state', () => ({ ...comfysync.getState(), ready: hasDisk() }))
+  h('comfy:sync', async () => comfysync.sync(await bucket(), comfyDir()))
+  h('comfy:pick', async (_e, keys: string[]) => comfysync.pick(await bucket(), comfyDir(), keys))
+  h('comfy:cleanInfo', async () => {
+    // сначала забираем новое: в галерее должно быть всё, что можно
+    await comfysync.sync(await bucket(), comfyDir())
+    return comfysync.cleanInfo(await bucket())
   })
+  h('comfy:clean', async (_e, other: boolean) => comfysync.clean(await bucket(), other))
   h('runpod:s3', () => {
     const v = secrets.get('app:runpod-s3')
     return v ? { access: JSON.parse(v).access as string } : null
@@ -947,6 +959,7 @@ function handlers() {
     if (!access || !secret) throw new Error('Нужны оба поля: Access key и Secret')
     await s3.probe(await runpod.volumeS3(key, { access, secret }), 'comfylab/start.sh')
     secrets.set('app:runpod-s3', JSON.stringify({ access, secret }))
+    pokeSync() // диск доступен — сразу забираем результаты ComfyUI
   })
   h('runpod:removeS3', () => secrets.remove('app:runpod-s3'))
   h('firefox:status', () => firefox.status())
@@ -1023,7 +1036,12 @@ function handlers() {
 
   h('gallery:list', () => gallery.list())
   h('gallery:update', (_e, id: string, patch) => gallery.update(id, patch))
-  h('gallery:remove', (_e, ids: string[], deleteFiles: boolean) => {
+  h('gallery:remove', async (_e, ids: string[], deleteFiles: boolean) => {
+    // копии из ComfyUI удаляем с компьютера — в корзину системы, чтобы ошибку можно было исправить
+    for (const id of ids) {
+      const it = gallery.byId(id)
+      if (it?.source === 'comfy' && !deleteFiles) await shell.trashItem(it.path).catch(() => {})
+    }
     if (deleteFiles) for (const id of ids) {
       const it = gallery.byId(id)
       if (it) rmSync(it.path, { force: true })

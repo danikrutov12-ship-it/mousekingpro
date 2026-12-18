@@ -1,4 +1,4 @@
-import { Crown, FlaskConical, FolderKanban, Images, MoreHorizontal, PanelLeftClose, Pencil, Plus, Search, Settings2, Trash2 } from 'lucide-react'
+import { Crown, FlaskConical, FolderKanban, Images, Lock, MoreHorizontal, PanelLeftClose, Pencil, Plus, Search, Settings2, Trash2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useMemo, useRef, useState } from 'react'
 import { money } from '@shared/pricing'
@@ -78,6 +78,8 @@ export function Sidebar() {
   }, [recents])
 
   const usd = balance?.USD
+  const account = useApp((s) => s.settings?.account)
+  const lockOn = useApp((s) => s.lockOn)
   return (
     <motion.aside className="sidebar" initial={false} animate={{ width: open ? 268 : 0, opacity: open ? 1 : 0 }}
       transition={{ type: 'spring', stiffness: 420, damping: 40 }}>
@@ -124,10 +126,11 @@ export function Sidebar() {
           <div className="avatar">{name.slice(0, 1).toUpperCase()}</div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="user-name">{name}</div>
-            <div className={`balance ${usd != null && usd < 1 ? 'low' : ''}`} title="Остаток на счету Venice API">
-              {usd != null ? <><span className="dot" />Баланс {money(usd)}</> : 'Venice API'}
+            <div className={`balance ${usd != null && usd < 1 ? 'low' : ''}`} title={account ? 'Остаток вашего лимита' : 'Остаток на счету Venice API'}>
+              {usd != null ? <><span className="dot" />{account ? 'Лимит' : 'Баланс'} {money(usd)}</> : account ? account.login : 'Venice API'}
             </div>
           </div>
+          {lockOn && <button className="icon-btn" title="Заблокировать (Ctrl+L)" onClick={() => api.lock.now()}><Lock size={17} /></button>}
           <button className="icon-btn" title="Настройки (Ctrl+,)" onClick={() => set({ settingsOpen: true })}><Settings2 size={18} /></button>
         </div>
       </div>

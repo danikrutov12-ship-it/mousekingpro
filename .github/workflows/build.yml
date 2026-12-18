@@ -43,6 +43,9 @@ jobs:
       - name: Тесты
         run: npm test
 
+      - name: Тесты сервера аккаунтов
+        run: node --test ../server/test/server.test.mjs
+
       - name: Сборка
         run: npx electron-vite build
 

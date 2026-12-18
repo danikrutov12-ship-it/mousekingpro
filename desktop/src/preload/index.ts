@@ -9,6 +9,21 @@ const api: Api = {
   settings: { get: call('settings:get'), set: call('settings:set') } as Api['settings'],
   models: call('models') as Api['models'],
   balance: call('balance') as Api['balance'],
+  lock: {
+    state: call('lock:state'), unlock: call('lock:unlock'), forgot: call('lock:forgot'), now: call('lock:now'),
+    set: call('lock:set'), remove: call('lock:remove'), idle: call('lock:idle'), touch: () => ipcRenderer.send('lock:touch'),
+    onChange: (cb: (locked: boolean) => void) => {
+      const fn = (_: unknown, v: boolean) => cb(v)
+      ipcRenderer.on('lock:changed', fn)
+      return () => ipcRenderer.removeListener('lock:changed', fn)
+    },
+  } as Api['lock'],
+  account: {
+    login: call('account:login'), join: call('account:join'), invite: call('account:invite'), logout: call('account:logout'), me: call('account:me'),
+    password: call('account:password'), friends: call('account:friends'), create: call('account:create'), reinvite: call('account:reinvite'),
+    update: call('account:update'), signout: call('account:signout'), remove: call('account:remove'), usage: call('account:usage'),
+  } as Api['account'],
+  dataFolder: { get: call('folder:get'), pick: call('folder:pick') } as Api['dataFolder'],
   videoQuote: call('video:quote') as Api['videoQuote'],
   projects: {
     list: call('projects:list'), default: call('projects:default'), get: call('projects:get'),

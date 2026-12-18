@@ -19,6 +19,8 @@ const HINTS: Record<number, string> = {
 /** Понятный текст ошибки API: подсказка для частых кодов плюс исходное сообщение Venice. */
 export function explain(status: number, msg: unknown): string {
   const text = typeof msg === 'string' ? msg : JSON.stringify(msg)
+  // по-русски отвечает только сервер аккаунтов: его текст уже понятный, подсказки про ключ и баланс Venice не к месту
+  if (/[а-яё]/i.test(text)) return text
   const hint = HINTS[status]
   return hint ? `${hint}\n\n(${status}: ${text})` : `HTTP ${status}: ${text}`
 }

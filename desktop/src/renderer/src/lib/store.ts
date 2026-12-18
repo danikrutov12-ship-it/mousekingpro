@@ -16,6 +16,8 @@ export interface ApprovalReq { id: string; chatId: string; title: string; detail
 export interface Toast { id: number; text: string; kind?: 'error' | 'ok' }
 
 export interface State {
+  locked: boolean       // экран кода-пароля
+  lockOn: boolean       // код-пароль включён
   ready: boolean
   settings: Settings | null
   models: ModelsResult
@@ -52,6 +54,8 @@ export interface State {
 }
 
 let state: State = {
+  locked: false,
+  lockOn: false,
   ready: false,
   settings: null,
   models: { text: [], image: [], video: [], errors: '' },

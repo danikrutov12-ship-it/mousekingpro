@@ -87,7 +87,7 @@ export function install() {
   if (state.status !== 'ready') return
   if (state.mode === 'installer') {
     // isSilent=false: на Windows покажется окно установщика; isForceRunAfter: запустить после установки
-    return autoUpdater.quitAndInstall(false, true)
+    return autoUpdater.quitAndInstall(true, true) // без окна установщика: в ту же папку, которую выбрали при установке
   }
   app.relaunch()
   app.exit(0)

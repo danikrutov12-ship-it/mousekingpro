@@ -1,7 +1,8 @@
 // Настройки и пути к данным. Те же файлы, что у версии на Python: ~/.local/share/venice-agent.
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { safeStorage } from 'electron'
 import type { Settings } from '@shared/types'
 
 // Linux: ~/.local/share/venice-agent (папка осталась от прежнего названия — так сохраняются чаты и настройки);
@@ -54,6 +55,24 @@ export const DEFAULTS: Settings = {
 
 let cache: Settings | null = null
 
+/** Ключ (Venice или вход в аккаунт) лежит в файле зашифрованным ключом системного хранилища. */
+function sealed(saved: Record<string, any>, key: string): Record<string, any> {
+  if (!safeStorage.isEncryptionAvailable()) {
+    // хранилища в системе нет — остаётся файл, доступный только этому пользователю
+    const { api_key_enc: _e, ...rest } = saved
+    return { ...rest, api_key: key }
+  }
+  return { ...saved, api_key: '', api_key_enc: key ? safeStorage.encryptString(key).toString('base64') : '' }
+}
+
+const write = (data: Record<string, any>) => {
+  mkdirSync(APP_DIR, { recursive: true })
+  const tmp = SETTINGS_FILE + '.tmp'
+  writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 })
+  chmodSync(tmp, 0o600)
+  renameSync(tmp, SETTINGS_FILE)
+}
+
 export function loadSettings(): Settings {
   if (cache) return cache
   let saved: Record<string, any> = {}
@@ -62,7 +81,16 @@ export function loadSettings(): Settings {
   } catch {
     // первый запуск или повреждённый файл — берём значения по умолчанию
   }
-  cache = { ...DEFAULTS, ...saved } as Settings
+  const { api_key_enc: enc, ...plain } = saved
+  cache = { ...DEFAULTS, ...plain } as Settings
+  if (cache.api_key && safeStorage.isEncryptionAvailable()) write(sealed(saved, cache.api_key)) // ключ из прежних версий лежал открытым
+  else if (enc && !cache.api_key) {
+    try {
+      cache.api_key = safeStorage.decryptString(Buffer.from(enc, 'base64'))
+    } catch {
+      // хранилище недоступно или сменилось — зашифрованное значение в файле не трогаем
+    }
+  }
   if (!cache.api_key) cache.api_key = process.env.VENICE_API_KEY || ''
   return cache
 }
@@ -76,8 +104,8 @@ export function saveSettings(patch: Partial<Settings>): Settings {
     saved = {}
   }
   cache = { ...loadSettings(), ...patch }
-  mkdirSync(APP_DIR, { recursive: true })
-  writeFileSync(SETTINGS_FILE, JSON.stringify({ ...saved, ...cache }, null, 2), 'utf-8')
-  chmodSync(SETTINGS_FILE, 0o600) // там лежит API-ключ
+  const next = { ...saved, ...cache }
+  // ключ не меняли и прочитать его не удалось — оставляем в файле то, что было
+  write(patch.api_key === undefined && !cache.api_key && saved.api_key_enc ? { ...next, api_key: '' } : sealed(next, cache.api_key))
   return cache
 }

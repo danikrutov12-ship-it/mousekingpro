@@ -7,7 +7,7 @@ import { createTwoFilesPatch } from 'diff'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { imagePrice } from '@shared/pricing'
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, nativeTheme, Notification, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerMonitor, session, shell } from 'electron'
 import type { ApprovalAnswer, Attachment, BatchOp, Chat, McpServer, MediaOp, Message, Mode, Model, Project, RunEvent, Schedule, SendRequest, Server, Settings } from '@shared/types'
 import { AgentRun, generateMedia } from './agent'
 import * as attachments from './attachments'
@@ -37,6 +37,8 @@ import * as data from './data'
 import * as faces from './faces'
 import * as tree from './tree'
 import * as loras from './loras'
+import * as account from './account'
+import * as lock from './lock'
 import * as comfylab from './comfylab'
 import * as comfysync from './comfysync'
 import * as s3 from './s3'
@@ -93,6 +95,7 @@ function createWindow() {
   }
   nativeTheme.on('updated', sendState)
   win.webContents.on('did-finish-load', sendState)
+  win.webContents.on('devtools-opened', () => lock.locked() && win?.webContents.closeDevTools())
 
   // ссылки из ответов открываем в браузере, само окно никуда не уходит
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -153,9 +156,10 @@ function emit(e: RunEvent) {
   listeners.forEach((l) => l(e))
   if ((e.type === 'done' || e.type === 'approval') && loadSettings().notifications && win && !win.isDestroyed() && !win.isFocused()) {
     const chat = findChat(e.chatId)
+    const hidden = lock.locked() // название чата на заблокированном экране не показываем
     const n = new Notification({
       title: e.type === 'approval' ? 'Агенту нужно разрешение' : 'Готово',
-      body: e.type === 'approval' ? e.title : `${chat?.chat.title || 'Чат'}: задача выполнена`,
+      body: hidden ? 'Откройте программу' : e.type === 'approval' ? e.title : `${chat?.chat.title || 'Чат'}: задача выполнена`,
       icon: ICON,
     })
     n.on('click', () => {
@@ -522,7 +526,55 @@ function runpodKeys() {
 // ================================================================ IPC
 
 function handlers() {
-  const h = ipcMain.handle.bind(ipcMain)
+  // пока программа заблокирована, интерфейс не получает ничего, кроме экрана ввода кода
+  const OPEN = new Set(['lock:state', 'lock:unlock', 'lock:forgot'])
+  const h = (channel: string, fn: (e: Electron.IpcMainInvokeEvent, ...args: any[]) => any) =>
+    ipcMain.handle(channel, (e, ...args) => {
+      if (lock.locked() && !OPEN.has(channel)) throw new Error('Программа заблокирована')
+      return fn(e, ...args)
+    })
+
+  h('lock:state', () => ({ ...lock.state(), dark: nativeTheme.shouldUseDarkColors, account: !!loadSettings().account }))
+  h('lock:unlock', (_e, code: string) => lock.unlock(code))
+  h('lock:forgot', async (_e, password: string) => {
+    try {
+      await account.verify(password)
+    } catch (e) {
+      return { ok: false, wait: 0, error: (e as Error).message }
+    }
+    lock.forget()
+    return { ok: true, wait: 0 }
+  })
+  h('lock:now', () => lock.lock())
+  h('lock:set', (_e, code: string, current?: string) => lock.set(code, current))
+  h('lock:remove', (_e, current: string) => lock.remove(current))
+  h('lock:idle', (_e, m: number) => lock.setIdle(m))
+  ipcMain.on('lock:touch', () => lock.touch())
+
+  h('account:login', (_e, server: string, login: string, password: string) => account.login(server, login, password))
+  h('account:join', (_e, invite: string, password: string) => account.join(invite, password))
+  h('account:invite', (_e, text: string) => {
+    const i = account.parseInvite(text)
+    return i && { server: i.server, login: i.login }
+  })
+  h('account:logout', () => account.logout())
+  h('account:me', () => account.me())
+  h('account:password', (_e, old: string, next: string) => account.password(old, next))
+  h('account:friends', () => account.friends())
+  h('account:create', (_e, u) => account.create(u))
+  h('account:reinvite', (_e, id: number) => account.reinvite(id))
+  h('account:update', (_e, id: number, patch) => account.update(id, patch))
+  h('account:signout', (_e, id: number) => account.signout(id))
+  h('account:remove', (_e, id: number) => account.remove(id))
+  h('account:usage', (_e, id: number) => account.usage(id))
+
+  h('folder:get', () => store.expand(store.defaultProject().folder))
+  h('folder:pick', async () => {
+    const r = await dialog.showOpenDialog(win!, { title: 'Папка для картинок, видео и файлов', properties: ['openDirectory', 'createDirectory'], defaultPath: store.expand(store.defaultProject().folder) })
+    if (r.canceled || !r.filePaths[0]) return null
+    store.saveProject({ ...store.defaultProject(), folder: r.filePaths[0] })
+    return r.filePaths[0]
+  })
   h('settings:get', () => loadSettings())
   h('settings:set', (_e, patch: Partial<Settings>) => {
     const s = saveSettings(patch)
@@ -989,7 +1041,7 @@ function handlers() {
 
   h('term:create', (_e, cwd: string, cols: number, rows: number) => terminal.create(store.expand(cwd), cols, rows,
     (id, d) => win?.webContents.send('term:data', id, d), (id) => win?.webContents.send('term:exit', id)))
-  ipcMain.on('term:write', (_e, id: string, d: string) => terminal.write(id, d))
+  ipcMain.on('term:write', (_e, id: string, d: string) => !lock.locked() && terminal.write(id, d))
   ipcMain.on('term:resize', (_e, id: string, c: number, r: number) => terminal.resize(id, c, r))
   ipcMain.on('term:kill', (_e, id: string) => terminal.kill(id))
 
@@ -1434,7 +1486,7 @@ async function runSchedule(s: Schedule) {
     const when = new Date().toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
     const r = await runHeadless(projectId, null, s.prompt, `⏰ ${s.name} · ${when}`, chatId)
     void r
-    new Notification({ title: `⏰ ${s.name}`, body: r.text.slice(0, 200), icon: ICON }).show()
+    new Notification({ title: `⏰ ${s.name}`, body: lock.locked() ? 'Готово' : r.text.slice(0, 200), icon: ICON }).show()
     if (s.telegram && loadSettings().telegram?.chat_id) await telegram.send(`⏰ ${s.name}\n\n${r.text}`)
   } catch (e) {
     new Notification({ title: `⏰ ${s.name}: ошибка`, body: (e as Error).message, icon: ICON }).show()
@@ -1476,6 +1528,13 @@ app.whenReady().then(() => {
   // микрофон для голосового ввода
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media' || permission === 'clipboard-sanitized-write'))
   handlers()
+  lock.start((on) => {
+    if (!win || win.isDestroyed()) return
+    if (on) win.webContents.closeDevTools()
+    win.webContents.send('lock:changed', on)
+  })
+  powerMonitor.on('suspend', () => lock.lock())
+  powerMonitor.on('lock-screen', () => lock.lock())
   jobs.setJobsListener(() => win && !win.isDestroyed() && win.webContents.send('jobs:changed'))
   createWindow()
   textModels()

@@ -1071,3 +1071,38 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .lab-out { list-style: none; padding: 0; max-height: 360px; overflow-y: auto; }
 .lab-out li { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
 .lab-out label { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------------------------------------------- код-пароль, аккаунты */
+.lock-screen { display: flex; flex-direction: column; align-items: stretch; background: var(--bg-panel); }
+.lock-top { height: 52px; flex: none; display: flex; align-items: center; padding: 0 16px; }
+.lock-box { margin: auto; width: 280px; display: flex; flex-direction: column; align-items: center; gap: 14px; padding-bottom: 60px; }
+.lock-box .mark { color: var(--accent); }
+.lock-box h2 { margin: 0; font: 600 19px var(--sans); }
+.lock-box form { width: 100%; display: flex; flex-direction: column; gap: 10px; }
+.lock-box form .btn { justify-content: center; }
+.lock-box.bad { animation: lock-shake .32s; }
+@keyframes lock-shake { 25% { transform: translateX(-9px); } 50% { transform: translateX(7px); } 75% { transform: translateX(-4px); } }
+.lock-dots { display: flex; gap: 14px; height: 24px; align-items: center; }
+.lock-dots i { width: 13px; height: 13px; border-radius: 50%; border: 1.5px solid var(--muted); }
+.lock-dots i.on { background: var(--accent); border-color: var(--accent); }
+.lock-pad { display: grid; grid-template-columns: repeat(3, 68px); gap: 12px 18px; }
+.lock-pad button { height: 68px; border-radius: 50%; background: var(--surface-2); font: 500 23px var(--sans); display: grid; place-items: center; transition: background .12s; }
+.lock-pad button:hover { background: var(--surface-3); }
+.lock-pad button:disabled { opacity: .4; }
+.lock-note { min-height: 20px; font-size: 13px; color: var(--danger); text-align: center; }
+.big-num { font: 600 20px var(--sans); }
+.agree { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; line-height: 1.45; color: var(--text-2); margin-bottom: 14px; }
+.agree input { margin-top: 2px; accent-color: var(--accent); }
+.agree a { color: var(--accent-text); }
+.friend { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); margin-bottom: 8px; }
+.friend-head { display: flex; align-items: center; gap: 14px; padding: 11px 14px; cursor: pointer; }
+.friend-body { padding: 4px 14px 14px; border-top: 1px solid var(--border); padding-top: 14px; }
+.usage { max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
+.usage table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.usage th { text-align: left; color: var(--muted); font-weight: 500; position: sticky; top: 0; background: var(--surface); }
+.usage th, .usage td { padding: 6px 10px; white-space: nowrap; }
+.usage td:nth-child(3) { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.usage th:last-child, .usage td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.usage tr + tr td { border-top: 1px solid var(--border); }
+.agree ~ .btn, .settings-main form > .btn { margin-bottom: 20px; }
+.side-card form > .btn, form.side-card > .btn { margin-bottom: 0; }

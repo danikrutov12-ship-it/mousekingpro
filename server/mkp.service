@@ -1,0 +1,32 @@
+[Unit]
+Description=Mouse King Pro: аккаунты и учёт расходов
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=mkp
+Group=mkp
+Environment=MKP_DATA=/var/lib/mkp PORT=8787 NODE_ENV=production
+LoadCredential=venice:/etc/mkp/venice.key
+ExecStart=/opt/node/bin/node --max-old-space-size=1200 /opt/mkp/server.mjs
+Restart=always
+RestartSec=3
+StateDirectory=mkp
+StateDirectoryMode=0700
+UMask=0077
+MemoryMax=1500M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

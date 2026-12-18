@@ -14,13 +14,35 @@ export function toast(text: string, kind?: 'error' | 'ok') {
 
 // ---------------------------------------------------------------- загрузка
 
-export async function init() {
-  const [settings, defaultProject] = await Promise.all([api.settings.get(), api.projects.default()])
-  set({ settings, defaultProject, ready: true })
+export async function boot() {
   api.win.onState((w) => {
     document.documentElement.classList.toggle('dark', w.dark)
     set({ win: w })
   })
+  api.lock.onChange((locked) => (locked ? set({ locked }) : unlocked()))
+  const st = await api.lock.state()
+  document.documentElement.classList.toggle('dark', st.dark)
+  set({ locked: st.locked, lockOn: st.enabled })
+  if (!st.locked) await init()
+}
+
+let started = false
+async function unlocked() {
+  if (!started) await init()
+  else {
+    // пока экран был закрыт, списки не обновлялись
+    refreshRecents()
+    refreshProjects()
+    refreshBalance()
+    api.jobs.list().then((jobs) => set({ jobs }))
+  }
+  set({ locked: false, lockOn: (await api.lock.state()).enabled })
+}
+
+export async function init() {
+  started = true
+  const [settings, defaultProject] = await Promise.all([api.settings.get(), api.projects.default()])
+  set({ settings, defaultProject, ready: true })
   api.run.onEvent(onRunEvent)
   api.onNav((to) => openChat(to.projectId, to.chatId))
   api.onSettings((s) => set({ settings: s }))
@@ -46,9 +68,19 @@ export async function loadModels() {
   if (models.errors) toast('Не все модели загрузились: ' + models.errors, 'error')
 }
 
-export const refreshBalance = async () => set({ balance: await api.balance() })
-export const refreshRecents = async () => set({ recents: await api.chats.recent() })
-export const refreshProjects = async () => set({ projects: await api.projects.list() })
+// на заблокированном экране данные не запрашиваем: после ввода кода списки обновятся сами
+export const refreshBalance = async () => { if (!get().locked) set({ balance: await api.balance() }) }
+export const refreshRecents = async () => { if (!get().locked) set({ recents: await api.chats.recent() }) }
+export const refreshProjects = async () => { if (!get().locked) set({ projects: await api.projects.list() }) }
+
+/** Вошли в аккаунт или вышли: другой ключ, другие модели и баланс. */
+export function accountChanged(settings: Settings) {
+  set({ settings, balance: null, models: { text: [], image: [], video: [], errors: '' } })
+  if (settings.api_key) {
+    loadModels()
+    refreshBalance()
+  }
+}
 
 export async function saveSettings(patch: Partial<Settings>) {
   const before = get().settings

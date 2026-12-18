@@ -1,7 +1,7 @@
 import {
   CheckCircle2, Cpu, Download, ExternalLink, Eye, EyeOff, FileText, FolderKanban, KeyRound, MessageSquare,
   Brain, Clock, LogOut, Plug, Send, SquareTerminal,
-  Mic, Moon, Palette as PaletteIcon, Plus, Search, Server as ServerIcon, Settings2, ShieldAlert, ShieldCheck, Sun, Terminal, UserPen, Wallet, X, Copy, Crown, Globe,
+  Mic, Moon, Palette as PaletteIcon, Plus, Search, Server as ServerIcon, Settings2, ShieldAlert, ShieldCheck, Sun, Terminal, UserPen, Users, Wallet, X, Copy, Crown, Globe,
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -13,6 +13,8 @@ import { ago, fileUrl } from '../lib/format'
 import { set, useApp } from '../lib/store'
 import { Modal, spring } from './Modal'
 import { InstallButton, UpdateRow, LimitsTab, SafeCommands, ServersTab, VoiceTab } from './SettingsExtra'
+import { AccountCard, DataFolder, FriendsTab } from './Account'
+import { LockSettings } from './Lock'
 import { AgentExtras, BackgroundSwitch, FirefoxTab, McpTab, MemoryTab, RunpodTab, SchedulesTab, TelegramTab } from './SettingsMore'
 
 // ================================================================ настройки
@@ -63,17 +65,19 @@ export function SettingsDialog() {
   const [show, setShow] = useState(false)
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => {
-    if (open) setKey(settings?.api_key || '')
-  }, [open])
+    if (open) setKey(settings?.account ? '' : settings?.api_key || '')
+  }, [open, settings?.account])
   if (!settings) return null
   const upd = (patch: Partial<Settings>) => saveSettings(patch)
   const close = () => {
-    if (key !== settings.api_key) upd({ api_key: key.trim() })
+    if (!settings.account && key !== settings.api_key) upd({ api_key: key.trim() })
     set({ settingsOpen: false })
   }
   const total = models.text.length + models.image.length + models.video.length
   const tabs: [string, string, ReactNode][] = [
-    ['account', 'Аккаунт', <KeyRound size={16} />], ['instructions', 'Ваши инструкции', <UserPen size={16} />],
+    ['account', 'Аккаунт', <KeyRound size={16} />],
+    ...(settings.account?.admin ? [['friends', 'Друзья и расходы', <Users size={16} />] as [string, string, ReactNode]] : []),
+    ['instructions', 'Ваши инструкции', <UserPen size={16} />],
     ['look', 'Оформление', <PaletteIcon size={16} />],
     ['agent', 'Агент', <Cpu size={16} />], ['safety', 'Безопасность', <ShieldCheck size={16} />],
     ['servers', 'Серверы и секреты', <ServerIcon size={16} />], ['limits', 'Расходы', <Wallet size={16} />],
@@ -95,30 +99,33 @@ export function SettingsDialog() {
           <AnimatePresence mode="wait">
             <motion.div key={tab} initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -8 }} transition={{ duration: 0.15 }}>
               {tab === 'account' && <>
-                <h3>Аккаунт Venice</h3>
-                <div className="field">
+                <AccountCard settings={settings} ownKey={<>
+                                <div className="field">
                   <label>API-ключ</label>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <input className="input" type={show ? 'text' : 'password'} value={key} placeholder="VENICE_INFERENCE_KEY_…"
                       onChange={(e) => setKey(e.target.value)} onBlur={() => key !== settings.api_key && upd({ api_key: key.trim() })} />
                     <button className="btn" onClick={() => setShow(!show)}>{show ? <EyeOff size={15} /> : <Eye size={15} />}</button>
                   </div>
-                  <div className="hint">Ключ хранится только на этом компьютере. Получить: venice.ai/settings/api</div>
+                  <div className="hint">Ключ хранится только на этом компьютере, в зашифрованном виде. Получить: venice.ai/settings/api</div>
                 </div>
+                </>} />
                 <div className="field">
                   <label>Как к вам обращаться</label>
                   <input className="input" defaultValue={settings.user_name || ''} placeholder={api.userName}
                     onBlur={(e) => upd({ user_name: e.target.value.trim() || undefined })} />
                 </div>
-                <div className="side-card" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                {!settings.account && <div className="side-card" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                   <div style={{ flex: 1 }}>
                     <div style={{ fontSize: 12, color: 'var(--muted)' }}>Баланс API</div>
                     <div style={{ font: '600 24px var(--sans)' }}>{balance?.USD != null ? money(balance.USD) : '—'}</div>
                     <div style={{ fontSize: 12, color: 'var(--muted)' }}>{total ? `Доступно ${total} моделей` : 'Модели не загружены'}</div>
                   </div>
                   <button className="btn" onClick={() => api.shell.external('https://venice.ai/settings/api')}><ExternalLink size={14} />Пополнить</button>
-                </div>
+                </div>}
+                <DataFolder />
               </>}
+              {tab === 'friends' && settings.account?.admin && <FriendsTab />}
               {tab === 'instructions' && <>
                 <h3>Ваши инструкции</h3>
                 <div className="hint" style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 12 }}>
@@ -201,6 +208,7 @@ export function SettingsDialog() {
               </>}
               {tab === 'safety' && <>
                 <h3>Безопасность</h3>
+                <LockSettings />
                 <div className="side-card" style={{ display: 'flex', gap: 12 }}>
                   <ShieldAlert size={20} style={{ color: 'var(--accent)', flex: 'none' }} />
                   <div style={{ fontSize: 13, color: 'var(--text-2)' }}>

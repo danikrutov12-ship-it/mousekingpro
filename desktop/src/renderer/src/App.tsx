@@ -1,7 +1,7 @@
 import { Paperclip } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
-import { attachFiles, init, newChat, saveSettings } from './lib/actions'
+import { attachFiles, boot, newChat, saveSettings } from './lib/actions'
 import { get, set, useApp } from './lib/store'
 import { ChatPage } from './components/ChatPage'
 import { ApprovalSheet, Lightbox, Palette, SettingsDialog, Toasts } from './components/Dialogs'
@@ -11,9 +11,12 @@ import { GalleryPage, ViewerHost } from './components/Gallery'
 import { ComfyLabPage } from './components/ComfyLab'
 import { SidePanel } from './components/SidePanel'
 import { Sidebar } from './components/Sidebar'
+import { LockScreen } from './components/Lock'
+import { api } from './lib/api'
 
 export function App() {
   const ready = useApp((s) => s.ready)
+  const locked = useApp((s) => s.locked)
   const view = useApp((s) => s.view)
   const sidebar = useApp((s) => s.settings?.sidebar ?? true)
   const maximized = useApp((s) => s.win.maximized)
@@ -21,18 +24,29 @@ export function App() {
   const depth = useRef(0)
 
   useEffect(() => {
-    init()
+    boot()
+    // автоблокировка считает время без действий в программе
+    let last = 0
+    const touch = () => {
+      if (Date.now() - last < 10_000) return
+      last = Date.now()
+      api.lock.touch()
+    }
+    const events = ['pointermove', 'pointerdown', 'keydown', 'wheel'] as const
+    events.forEach((e) => window.addEventListener(e, touch, { passive: true, capture: true }))
+    return () => events.forEach((e) => window.removeEventListener(e, touch, { capture: true }))
   }, [])
 
   // горячие клавиши
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey
-      if (!mod) return
+      if (!mod || get().locked || !get().ready) return
       const k = e.key.toLowerCase()
       if (k === 'n' || k === 'т') newChat()
       else if (k === 'k' || k === 'л') set({ palette: !get().palette })
       else if (k === 'b' || k === 'и') saveSettings({ sidebar: !get().settings?.sidebar })
+      else if ((k === 'l' || k === 'д') && get().lockOn) api.lock.now()
       else if (k === ',' || k === 'б') set({ settingsOpen: true })
       else if (k === '`' || k === 'ё') set((s) => ({ view: { page: 'chat' }, panel: s.panel?.tab === 'terminal' ? null : { tab: 'terminal', artifact: s.panel?.artifact } }))
       else return
@@ -66,6 +80,7 @@ export function App() {
     }
   }
 
+  if (locked) return <LockScreen />
   if (!ready) return <div className="app" />
   return (
     <div className={`app ${sidebar ? 'with-sidebar' : 'no-sidebar'} ${maximized ? 'maximized' : ''}`}

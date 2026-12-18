@@ -18,7 +18,29 @@ export interface ComfyLabState {
   queue?: { running: number; pending: number }
 }
 
+/** Аккаунт на сервере владельца (server/): запросы к Venice идут через него. */
+export interface Account { server: string; login: string; name: string; admin: boolean }
+
+export interface AccountUser {
+  id: number; login: string; name: string; admin: boolean
+  limit_day: number; limit_month: number; spent: { day: number; month: number }
+}
+export interface Friend extends AccountUser {
+  blocked: boolean; joined: boolean; invited: boolean; requests: number
+  devices: { id: number; device: string; created: number; last: number }[]
+}
+export interface FriendUsage {
+  last: { ts: number; kind: string; model: string; cost: number; approx: number; tokens_in: number | null; tokens_out: number | null; status: number }[]
+  models: { kind: string; model: string; n: number; cost: number }[]
+}
+export interface FriendPatch { limit_day?: number; limit_month?: number; blocked?: boolean; name?: string }
+
+/** Код-пароль программы. wait — сколько секунд ждать после неверных попыток. */
+export interface LockState { enabled: boolean; locked: boolean; length: number; idleMin: number; wait: number; dark: boolean; account: boolean }
+export interface UnlockResult { ok: boolean; wait: number; error?: string }
+
 export interface Settings {
+  account?: Account
   api_key: string
   base_url: string
   text_model: string
@@ -316,6 +338,36 @@ export interface Api {
   settings: { get(): Promise<Settings>; set(patch: Partial<Settings>): Promise<Settings> }
   models(): Promise<ModelsResult>
   balance(): Promise<Balance | null>
+  lock: {
+    state(): Promise<LockState>
+    unlock(code: string): Promise<UnlockResult>
+    /** забыт код: пароль от аккаунта снимает его */
+    forgot(password: string): Promise<UnlockResult>
+    now(): Promise<void>
+    set(code: string, current?: string): Promise<UnlockResult>
+    remove(current: string): Promise<UnlockResult>
+    idle(minutes: number): Promise<void>
+    touch(): void
+    onChange(cb: (locked: boolean) => void): () => void
+  }
+  account: {
+    login(server: string, login: string, password: string): Promise<Settings>
+    join(invite: string, password: string): Promise<Settings>
+    invite(text: string): Promise<{ server: string; login: string } | null>
+    logout(): Promise<Settings>
+    me(): Promise<AccountUser>
+    password(old: string, next: string): Promise<void>
+    friends(): Promise<Friend[]>
+    /** приглашение — одна строка: адрес, логин и одноразовый код */
+    create(u: { login: string; name: string; limit_day: number; limit_month: number }): Promise<string>
+    reinvite(id: number): Promise<string>
+    update(id: number, patch: FriendPatch): Promise<void>
+    signout(id: number): Promise<void>
+    remove(id: number): Promise<void>
+    usage(id: number): Promise<FriendUsage>
+  }
+  /** папка, куда складываются картинки, видео и файлы обычных чатов */
+  dataFolder: { get(): Promise<string>; pick(): Promise<string | null> }
   videoQuote(params: Record<string, any>): Promise<number | null>
   projects: {
     list(): Promise<Project[]>

@@ -6,6 +6,7 @@
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | устройство программы: процессы, модули, режимы, данные, IPC |
 | [docs/RUNPOD.md](docs/RUNPOD.md) | свой RunPod: ComfyUI-лаборатория, сетевой диск, подводные камни |
+| [docs/SERVER.md](docs/SERVER.md) | сервер аккаунтов: устройство, установка, что видит владелец |
 | [docs/STATUS.md](docs/STATUS.md) | что готово, что в работе, что осталось сделать — **начинайте отсюда, если продолжаете чужую работу** |
 
 ## Что это
@@ -16,6 +17,7 @@ ComfyUI-лаборатория на собственном RunPod, Telegram-бо
 
 - Код программы — `desktop/` (Electron 45 + electron-vite + React 19 + TypeScript).
 - Воркеры для RunPod — `worker/`.
+- Сервер аккаунтов, лимитов и учёта расходов — `server/` (Node без зависимостей; описание — [docs/SERVER.md](docs/SERVER.md)).
 - `legacy-qt/` — первая версия на Python/Qt, **не развивается**, не трогать.
 - Репозиторий публичный: https://github.com/danikrutov12-ship-it/mousekingpro
 
@@ -81,6 +83,7 @@ npx electron-vite build               # сборка в desktop/out
 
 ## Проверки
 
+- `node --test server/test/server.test.mjs` — сервер аккаунтов, с поддельным Venice.
 - `cd desktop && npm run typecheck && npm test` — перед каждым коммитом (без сети и денег).
 - `npm run eval` — задания на настоящих моделях, тратит баланс Venice владельца: запускать после заметных изменений агента, с `EVAL_BUDGET`.
 - В регулярных выражениях JavaScript `\b` и `\w` не работают с кириллицей.

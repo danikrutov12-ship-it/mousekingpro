@@ -1,4 +1,4 @@
-import { Brain, Crown, FlaskConical, FolderKanban, Images, MoreHorizontal, PanelLeftClose, Pencil, Plus, Search, Settings2, Trash2 } from 'lucide-react'
+import { Crown, FlaskConical, FolderKanban, Images, MoreHorizontal, PanelLeftClose, Pencil, Plus, Search, Settings2, Trash2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useMemo, useRef, useState } from 'react'
 import { money } from '@shared/pricing'
@@ -101,9 +101,6 @@ export function Sidebar() {
         </button>
         <button className={`nav-btn ${view.page === 'gallery' ? 'active' : ''}`} onClick={() => set({ view: { page: 'gallery' } })}>
           <span className="nav-icon"><Images size={17} /></span><span>Галерея</span>
-        </button>
-        <button className={`nav-btn ${view.page === 'lora' ? 'active' : ''}`} onClick={() => set({ view: { page: 'lora' } })}>
-          <span className="nav-icon"><Brain size={17} /></span><span>Набор для LoRA</span>
         </button>
         <button className={`nav-btn ${view.page === 'comfy' ? 'active' : ''}`} onClick={() => set({ view: { page: 'comfy' } })}>
           <span className="nav-icon"><FlaskConical size={17} /></span><span>ComfyUI</span>

@@ -1063,7 +1063,7 @@ export const TOOLS: Record<string, [ToolFn, ReturnType<typeof schema>]> = {
       { path: S, paths: { type: 'array', items: S }, task: S }, [])],
   compare_faces: [compareFaces, schema('compare_faces', 'Measure how similar the faces are (same person or not) with a local face-recognition ' +
     'model (ArcFace): returns a similarity score per pair and an image of the aligned faces. Free, runs on this computer. Use it for ' +
-    '"похожи ли", "один ли это человек", LoRA likeness checks — never estimate face similarity by eye, pixel math or landmarks. ' +
+    '"похожи ли", "один ли это человек" — never estimate face similarity by eye, pixel math or landmarks. ' +
     'One image with several faces compares those faces; with 3+ images all are compared to the first.',
     { paths: { type: 'array', items: S } }, ['paths'])],
   update_plan: [updatePlan, schema('update_plan', 'Show the user a checklist of the task. Use it for any task with 3+ steps: ' +

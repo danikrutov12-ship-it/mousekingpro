@@ -71,7 +71,6 @@ desktop/src/
 | `comfylab.ts` | ComfyUI-лаборатория: под RunPod с полным ComfyUI на сетевом диске (worker/comfylab), запуск/остановка, состояние, результаты |
 | `loras.ts` | свои LoRA на диске RunPod: список с архитектурой, загрузка, удаление |
 | `faces.ts` | сравнение лиц на компьютере (SCRFD + ArcFace через onnxruntime-web), скачивание моделей, инструмент `compare_faces` |
-| `likeness.ts` | сходство для «Обучения LoRA»: проверка лиц в наборе, сходство пробных картинок по шагам |
 | `s3.ts` | S3 RunPod с подписью SigV4 (диск с моделями, LoRA и результатами лаборатории) |
 
 ## Интерфейс (`desktop/src/renderer/src`)

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createTwoFilesPatch } from 'diff'
 import { homedir, tmpdir, userInfo } from 'node:os'
-import { basename, dirname, extname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { imagePrice } from '@shared/pricing'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, nativeTheme, Notification, session, shell } from 'electron'
 import type { ApprovalAnswer, Attachment, BatchOp, Chat, McpServer, MediaOp, Message, Mode, Model, Project, RunEvent, Schedule, SendRequest, Server, Settings } from '@shared/types'
@@ -32,13 +32,10 @@ import { isWin, which } from './platform'
 import * as updater from './updater'
 import { isReferenceModel, MAX_REFERENCE_IMAGES } from '@shared/video'
 import * as runpod from './runpod'
-import * as lora from './lora'
 import * as faces from './faces'
-import * as likeness from './likeness'
 import * as loras from './loras'
 import * as comfylab from './comfylab'
 import * as s3 from './s3'
-import { captionInstruction, cleanCaption } from '@shared/lora'
 import { setServerSecrets, sshAuth } from './tools'
 import { explain, Venice } from './venice'
 
@@ -843,63 +840,6 @@ function handlers() {
     secrets.set('app:runpod', key.trim())
   })
   h('runpod:removeKey', () => secrets.remove('app:runpod'))
-  // ---------------------------------------------------------------- набор для LoRA
-  h('lora:list', () => lora.list())
-  h('lora:get', (_e, id: string) => ({ project: lora.get(id), dir: lora.imagesDir(id) }))
-  h('lora:create', (_e, name: string, kind, trigger: string) => lora.create(name, kind, trigger))
-  h('lora:update', (_e, id: string, patch) => lora.update(id, patch))
-  h('lora:remove', (_e, id: string) => lora.remove(id))
-  h('lora:pick', async (_e, what: 'images' | 'folder' | 'videos') => {
-    const r = await dialog.showOpenDialog(win!, what === 'folder'
-      ? { title: 'Папка с готовым набором', properties: ['openDirectory'] }
-      : what === 'videos'
-        ? { title: 'Видео для кадров', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Видео', extensions: ['mp4', 'mov', 'webm', 'mkv', 'm4v'] }] }
-        : { title: 'Фото для набора', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Картинки', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] })
-    return r.canceled ? [] : r.filePaths
-  })
-  h('lora:addFiles', (_e, id: string, paths: string[], stage, source) => lora.addFiles(id, paths, stage, source))
-  h('lora:addData', (_e, id: string, files, stage, source) => lora.addData(id, files, stage, source))
-  h('lora:importFolder', (_e, id: string, dir: string) => lora.importFolder(id, dir))
-  h('lora:items', (_e, id: string, ids: string[], patch) => lora.updateItems(id, ids, patch))
-  h('lora:removeItems', (_e, id: string, ids: string[]) => lora.removeItems(id, ids))
-  h('lora:open', (_e, id: string) => shell.openPath(lora.folderOf(id)))
-  h('lora:revert', (_e, pid: string, id: string) => lora.revertUpscale(pid, id))
-  // подписи для обучения: модель Venice со зрением, по 3 фото одновременно
-  let captionStop = false
-  h('lora:caption', async (_e, pid: string, ids: string[]) => {
-    const api = venice()
-    const model = await visionModel()
-    captionStop = false
-    const queue = [...ids]
-    let done = 0
-    let cost = 0
-    const errors: string[] = []
-    const send = () => win && !win.isDestroyed() && win.webContents.send('lora:progress', { pid, op: 'caption', done, total: ids.length, failed: errors.length })
-    send()
-    const worker = async () => {
-      for (let id = queue.shift(); id && !captionStop; id = queue.shift()) {
-        try {
-          const p = lora.get(pid)
-          const it = p.items.find((i) => i.id === id)
-          if (!it) continue
-          const r = await images.describe(api, lora.itemPath(pid, it), captionInstruction(p, it.stage), model)
-          cost += r.cost
-          const caption = cleanCaption(r.text, lora.get(pid).trigger)
-          if (caption.length < 15) throw new Error('модель вернула пустую подпись')
-          lora.updateItems(pid, [id], { caption })
-        } catch (e) {
-          errors.push((e as Error).message)
-        }
-        done++
-        send()
-      }
-    }
-    await Promise.all([worker(), worker(), worker()])
-    return { done: done - errors.length, failed: errors.length, error: errors[0], stopped: captionStop, cost, model }
-  })
-  h('lora:captionStop', () => {
-    captionStop = true
-  })
   // свои LoRA на диске RunPod (main/loras.ts): список для выбора, загрузка с компьютера, удаление
   let loraBucket: { key: string; cfg: Promise<import('./s3').S3Cfg> } | null = null
   const bucket = () => {
@@ -963,18 +903,6 @@ function handlers() {
     for (const k of keys) await comfylab.download(cfg, k, join(dir, basename(k)))
     shell.openPath(dir)
     return dir
-  })
-  // сходство лиц (локально, main/faces.ts): модели скачиваются один раз по кнопке
-  const faceProgress = (pid: string, op: 'faces' | 'facesDl') => (done: number, total: number) =>
-    win && !win.isDestroyed() && win.webContents.send('lora:progress', { pid, op, done, total, failed: 0 })
-  h('faces:status', () => ({ ready: faces.ready(), mb: faces.MODELS_MB }))
-  h('faces:download', (_e, pid: string) => faces.ensureModels((pct) => faceProgress(pid, 'facesDl')(pct, 100)))
-  h('lora:faceCheck', (_e, pid: string) => likeness.checkDataset(pid, faceProgress(pid, 'faces')))
-  /** байты видео для отбора кадров: в интерфейсе оно открывается как blob — так canvas может читать пиксели */
-  h('lora:readVideo', (_e, path: string) => {
-    if (!lora.VIDEO_EXT.has(extname(path).toLowerCase())) throw new Error('Это не видео')
-    if (statSync(path).size > 1024 ** 3) throw new Error('Видео больше 1 ГБ — обрежьте его')
-    return new Uint8Array(readFileSync(path))
   })
   h('runpod:s3', () => {
     const v = secrets.get('app:runpod-s3')

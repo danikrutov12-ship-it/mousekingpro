@@ -370,16 +370,6 @@ export const similarity = (a: Float32Array, b: Float32Array) => {
   return s
 }
 
-/** Среднее нескольких отпечатков (нормированное) — «образ» человека по набору фото. */
-export function centroid(list: Float32Array[]): Float32Array {
-  const c = new Float32Array(512)
-  for (const e of list) for (let i = 0; i < 512; i++) c[i] += e[i]
-  let n = 0
-  for (const x of c) n += x * x
-  n = Math.sqrt(n) || 1
-  return c.map((x) => x / n)
-}
-
 /** Шкала для ArcFace (buffalo_l): у одного человека на разных фото обычно 0.5–0.8, у разных людей — ниже 0.25. */
 export function verdict(s: number): string {
   if (s >= 0.6) return 'очень похоже — уверенно один человек'
@@ -399,10 +389,4 @@ export function sheet(items: { file: string; face: Face }[], size = 256): Buffer
     for (let y = 0; y < size; y++) px.copy(out, (y * W + k * (size + gap)) * 4, y * size * 4, (y + 1) * size * 4)
   })
   return nativeImage.createFromBitmap(out, { width: W, height: size }).toPNG()
-}
-
-export const toB64 = (e: Float32Array) => Buffer.from(e.buffer, e.byteOffset, e.byteLength).toString('base64')
-export const fromB64 = (s: string) => {
-  const b = Buffer.from(s, 'base64')
-  return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength))
 }

@@ -1,8 +1,9 @@
 // Браузер агента: скрытое окно Chromium со своим профилем (входы на сайты сохраняются между запусками).
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { BrowserWindow, session } from 'electron'
 import { APP_DIR } from './config'
+import * as vault from './vault'
 
 let win: BrowserWindow | null = null
 const SHOTS = join(APP_DIR, 'browser')
@@ -119,7 +120,7 @@ export async function screenshot(): Promise<string> {
   const img = await w.webContents.capturePage()
   mkdirSync(SHOTS, { recursive: true })
   const file = join(SHOTS, `shot-${Date.now()}.png`)
-  writeFileSync(file, img.resize({ width: 1280 }).toPNG())
+  vault.write(file, img.resize({ width: 1280 }).toPNG())
   return file
 }
 

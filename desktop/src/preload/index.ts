@@ -3,14 +3,14 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { Api, RunEvent } from '../shared/types'
 
 const call = (channel: string) => (...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
-const env = ipcRenderer.sendSync('env') as { platform: string; userName: string; version: string }
+const env = ipcRenderer.sendSync('env') as { platform: string; userName: string; version: string; media: string }
 
 const api: Api = {
   settings: { get: call('settings:get'), set: call('settings:set') } as Api['settings'],
   models: call('models') as Api['models'],
   balance: call('balance') as Api['balance'],
   lock: {
-    state: call('lock:state'), unlock: call('lock:unlock'), forgot: call('lock:forgot'), now: call('lock:now'),
+    state: call('lock:state'), unlock: call('lock:unlock'), forgot: call('lock:forgot'), recover: call('lock:recover'), now: call('lock:now'),
     set: call('lock:set'), remove: call('lock:remove'), idle: call('lock:idle'), touch: () => ipcRenderer.send('lock:touch'),
     onChange: (cb: (locked: boolean) => void) => {
       const fn = (_: unknown, v: boolean) => cb(v)
@@ -23,6 +23,15 @@ const api: Api = {
     password: call('account:password'), friends: call('account:friends'), create: call('account:create'), reinvite: call('account:reinvite'),
     update: call('account:update'), signout: call('account:signout'), remove: call('account:remove'), usage: call('account:usage'),
   } as Api['account'],
+  vault: {
+    state: call('vault:state'), prepare: call('vault:prepare'), enable: call('vault:enable'), disable: call('vault:disable'),
+    newCode: call('vault:newCode'), check: call('vault:check'), removeOld: call('vault:removeOld'),
+    onProgress: (cb: (p: any) => void) => {
+      const fn = (_: unknown, p: any) => cb(p)
+      ipcRenderer.on('vault:progress', fn)
+      return () => ipcRenderer.removeListener('vault:progress', fn)
+    },
+  } as Api['vault'],
   dataFolder: { get: call('folder:get'), pick: call('folder:pick') } as Api['dataFolder'],
   videoQuote: call('video:quote') as Api['videoQuote'],
   projects: {
@@ -163,6 +172,7 @@ const api: Api = {
     },
   } as Api['update'],
   version: env.version,
+  media: env.media,
   platform: env.platform,
   userName: env.userName,
 }

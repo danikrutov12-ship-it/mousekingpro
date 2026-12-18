@@ -12,11 +12,13 @@ import { ComfyLabPage } from './components/ComfyLab'
 import { SidePanel } from './components/SidePanel'
 import { Sidebar } from './components/Sidebar'
 import { LockScreen } from './components/Lock'
+import { VaultProgressScreen } from './components/Vault'
 import { api } from './lib/api'
 
 export function App() {
   const ready = useApp((s) => s.ready)
   const locked = useApp((s) => s.locked)
+  const vaultBusy = useApp((s) => s.vaultBusy)
   const view = useApp((s) => s.view)
   const sidebar = useApp((s) => s.settings?.sidebar ?? true)
   const maximized = useApp((s) => s.win.maximized)
@@ -80,6 +82,7 @@ export function App() {
     }
   }
 
+  if (vaultBusy) return <VaultProgressScreen p={vaultBusy} />
   if (locked) return <LockScreen />
   if (!ready) return <div className="app" />
   return (

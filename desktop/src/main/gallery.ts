@@ -1,15 +1,16 @@
 // Реестр картинок для галереи: откуда взялась, какой промпт и модель, от какой версии сделана.
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { GalleryItem } from '@shared/types'
 import { APP_DIR } from './config'
 import * as store from './store'
+import * as vault from './vault'
 
 const FILE = join(APP_DIR, 'gallery.json')
 let cache: { imported: boolean; deduped?: boolean; videos?: boolean; items: GalleryItem[] } | null = null
 
-export const hashOf = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
+export const hashOf = (path: string) => createHash('sha256').update(vault.read(path)).digest('hex')
 
 /** Хеш записи (считается один раз и сохраняется). */
 function hashed(it: GalleryItem): string {
@@ -19,22 +20,19 @@ function hashed(it: GalleryItem): string {
 
 function load() {
   if (cache) return cache
-  try {
-    cache = JSON.parse(readFileSync(FILE, 'utf-8'))
-  } catch {
-    cache = { imported: false, items: [] }
-  }
+  cache = vault.readJson(FILE) || { imported: false, items: [] }
   return cache!
 }
 
 function persist() {
   mkdirSync(APP_DIR, { recursive: true })
-  writeFileSync(FILE, JSON.stringify(load()), 'utf-8')
+  vault.write(FILE, JSON.stringify(load()))
 }
 
 export function add(item: Omit<GalleryItem, 'id' | 'created'> & { created?: number }): GalleryItem {
   const existing = load().items.find((i) => i.path === item.path)
   if (existing) return existing
+  vault.seal(item.path)
   const full: GalleryItem = { id: randomBytes(5).toString('hex'), created: Date.now() / 1000, ...item }
   load().items.push(full)
   persist()

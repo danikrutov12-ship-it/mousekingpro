@@ -2,18 +2,18 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { nativeImage } from 'electron'
 import type { BatchOp, BatchStatus } from '@shared/types'
 import * as gallery from './gallery'
 import * as images from './images'
-import { freePath } from './store'
+import { mediaPath } from './store'
+import * as vault from './vault'
 import { Venice } from './venice'
 
 const runs = new Map<string, BatchStatus & { cancel: boolean }>()
 
 /** Локальное сжатие и смена формата — бесплатно, без Venice. */
 function convert(src: string, op: Extract<BatchOp, { kind: 'convert' }>, dir: string, projectId?: string): string {
-  let img = nativeImage.createFromPath(src)
+  let img = vault.image(src)
   if (img.isEmpty()) throw new Error('не удалось прочитать картинку')
   const { width, height } = img.getSize()
   if (op.maxSide > 0 && Math.max(width, height) > op.maxSide) {
@@ -21,8 +21,8 @@ function convert(src: string, op: Extract<BatchOp, { kind: 'convert' }>, dir: st
     img = img.resize({ width: Math.round(width * k), height: Math.round(height * k), quality: 'best' })
   }
   const ext = op.format === 'jpeg' ? 'jpg' : 'png'
-  const out = freePath(dir, basename(src).replace(/\.[^.]+$/, '') + '.' + ext)
-  writeFileSync(out, op.format === 'jpeg' ? img.toJPEG(Math.max(10, Math.min(100, op.quality))) : img.toPNG())
+  const out = mediaPath(dir, basename(src).replace(/\.[^.]+$/, '') + '.' + ext)
+  vault.write(out, op.format === 'jpeg' ? img.toJPEG(Math.max(10, Math.min(100, op.quality))) : img.toPNG())
   const parent = gallery.ensure(src, projectId)
   gallery.add({ path: out, prompt: parent.prompt, source: 'batch', parent: parent.id, projectId })
   return out
@@ -74,7 +74,7 @@ export function start(api: Venice, paths: string[], op: BatchOp, baseDir: string
     st.running = false
     st.current = ''
     // описания — ещё и файлом рядом, чтобы удобно скопировать
-    if (st.texts.length) writeFileSync(join(outDir, 'описания.txt'), st.texts.map((t) => `${basename(t.path)}\n${t.text}\n`).join('\n'), 'utf-8')
+    if (st.texts.length && !vault.enabled()) writeFileSync(join(outDir, 'описания.txt'), st.texts.map((t) => `${basename(t.path)}\n${t.text}\n`).join('\n'), 'utf-8')
     emit()
   })
   return id

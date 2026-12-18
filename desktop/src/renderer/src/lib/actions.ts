@@ -23,11 +23,13 @@ export async function boot() {
   const st = await api.lock.state()
   document.documentElement.classList.toggle('dark', st.dark)
   set({ locked: st.locked, lockOn: st.enabled })
+  api.vault.onProgress((p) => !p.check && set({ vaultBusy: p }))
   if (!st.locked) await init()
 }
 
 let started = false
 async function unlocked() {
+  set({ locked: false }) // до загрузки: иначе списки решат, что экран ещё закрыт
   if (!started) await init()
   else {
     // пока экран был закрыт, списки не обновлялись
@@ -36,7 +38,7 @@ async function unlocked() {
     refreshBalance()
     api.jobs.list().then((jobs) => set({ jobs }))
   }
-  set({ locked: false, lockOn: (await api.lock.state()).enabled })
+  set({ lockOn: (await api.lock.state()).enabled })
 }
 
 export async function init() {
@@ -278,6 +280,7 @@ export async function copyImage(path: string) {
   try {
     if (!(await api.clipboardImage(path))) {
       const img = new Image()
+      img.crossOrigin = 'anonymous'
       img.src = fileUrl(path)
       await img.decode()
       const c = document.createElement('canvas')

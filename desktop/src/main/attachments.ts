@@ -4,7 +4,8 @@ import { hashOf } from './gallery'
 import { basename, extname, join, relative, sep } from 'node:path'
 import type { Attachment } from '@shared/types'
 import * as data from './data'
-import { freePath } from './store'
+import { mediaPath } from './store'
+import * as vault from './vault'
 import { decodeText } from './textfile'
 import { defaultExtractDir, extract, humanSize, isArchive, treePreview } from './tools'
 
@@ -23,18 +24,18 @@ const inside = (root: string, p: string) => p.startsWith(root + sep)
 
 export function dataUrl(path: string): string {
   const mime = MIME[extname(path).toLowerCase()] || 'application/octet-stream'
-  return `data:${mime};base64,${readFileSync(path).toString('base64')}`
+  return `data:${mime};base64,${vault.read(path).toString('base64')}`
 }
 
 /** Файл с тем же содержимым в папке (сравниваем размер, потом sha256). */
 function sameFile(dir: string, src: string): string | null {
-  const size = statSync(src).size
+  const size = vault.size(src)
   let hash = ''
   for (const name of readdirSync(dir)) {
     const p = join(dir, name)
     try {
       const st = statSync(p)
-      if (!st.isFile() || st.size !== size) continue
+      if (!st.isFile() || vault.size(p) !== size) continue
       hash ||= hashOf(src)
       if (hashOf(p) === hash) return p
     } catch {
@@ -54,10 +55,11 @@ export async function prepare(srcPath: string, rootPath: string): Promise<Attach
     const uploads = join(root, 'uploads')
     mkdirSync(uploads, { recursive: true })
     // этот файл уже лежит в uploads (прикрепляли раньше) — берём его, а не делаем ещё одну копию
-    dest = sameFile(uploads, src) || freePath(uploads, basename(src))
+    dest = sameFile(uploads, src) || mediaPath(uploads, basename(src))
     if (dest !== src && !existsSync(dest)) copyFileSync(src, dest)
+    vault.seal(dest)
   }
-  const att: Attachment = { kind: 'binary', name: basename(src), path: dest, rel: relative(root, dest), size: statSync(dest).size }
+  const att: Attachment = { kind: 'binary', name: basename(src), path: dest, rel: relative(root, dest), size: vault.size(dest) }
   const ext = extname(dest).toLowerCase()
   if (isArchive(dest)) {
     const target = defaultExtractDir(dest)

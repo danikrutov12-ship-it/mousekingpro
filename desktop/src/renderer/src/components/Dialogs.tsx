@@ -15,6 +15,7 @@ import { Modal, spring } from './Modal'
 import { InstallButton, UpdateRow, LimitsTab, SafeCommands, ServersTab, VoiceTab } from './SettingsExtra'
 import { AccountCard, DataFolder, FriendsTab } from './Account'
 import { LockSettings } from './Lock'
+import { VaultSettings } from './Vault'
 import { AgentExtras, BackgroundSwitch, FirefoxTab, McpTab, MemoryTab, RunpodTab, SchedulesTab, TelegramTab } from './SettingsMore'
 
 // ================================================================ настройки
@@ -209,6 +210,7 @@ export function SettingsDialog() {
               {tab === 'safety' && <>
                 <h3>Безопасность</h3>
                 <LockSettings />
+                <VaultSettings />
                 <div className="side-card" style={{ display: 'flex', gap: 12 }}>
                   <ShieldAlert size={20} style={{ color: 'var(--accent)', flex: 'none' }} />
                   <div style={{ fontSize: 13, color: 'var(--text-2)' }}>

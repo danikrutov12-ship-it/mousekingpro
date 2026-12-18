@@ -36,7 +36,10 @@ export interface FriendUsage {
 export interface FriendPatch { limit_day?: number; limit_month?: number; blocked?: boolean; name?: string }
 
 /** Код-пароль программы. wait — сколько секунд ждать после неверных попыток. */
-export interface LockState { enabled: boolean; locked: boolean; length: number; idleMin: number; wait: number; dark: boolean; account: boolean }
+export interface LockState { enabled: boolean; locked: boolean; length: number; idleMin: number; wait: number; dark: boolean; account: boolean; vault: boolean; busy: VaultProgress | null }
+export interface VaultProgress { done: number; total: number; check?: boolean }
+/** files и size — что будет зашифровано; old — оставшиеся незашифрованные копии. */
+export interface VaultState { on: boolean; files?: number; size?: number; old: { files: number; size: number } | null }
 export interface UnlockResult { ok: boolean; wait: number; error?: string }
 
 export interface Settings {
@@ -343,6 +346,8 @@ export interface Api {
     unlock(code: string): Promise<UnlockResult>
     /** забыт код: пароль от аккаунта снимает его */
     forgot(password: string): Promise<UnlockResult>
+    /** забыт код при включённом шифровании */
+    recover(code: string, next: string): Promise<UnlockResult>
     now(): Promise<void>
     set(code: string, current?: string): Promise<UnlockResult>
     remove(current: string): Promise<UnlockResult>
@@ -365,6 +370,17 @@ export interface Api {
     signout(id: number): Promise<void>
     remove(id: number): Promise<void>
     usage(id: number): Promise<FriendUsage>
+  }
+  vault: {
+    state(): Promise<VaultState>
+    /** проверяет код и место на диске, возвращает код восстановления; файлы ещё не трогает */
+    prepare(pin: string): Promise<string>
+    enable(pin: string, typed: string): Promise<void>
+    disable(pin: string): Promise<void>
+    newCode(pin: string): Promise<string>
+    check(): Promise<{ ok: number; missing: number; bad: string[] }>
+    removeOld(): Promise<{ ok: number; missing: number; bad: string[] }>
+    onProgress(cb: (p: VaultProgress) => void): () => void
   }
   /** папка, куда складываются картинки, видео и файлы обычных чатов */
   dataFolder: { get(): Promise<string>; pick(): Promise<string | null> }
@@ -544,6 +560,8 @@ export interface Api {
     install(): Promise<void>
     onState(cb: (s: UpdateState) => void): () => void
   }
+  /** ключ адреса vault:// для фото и видео */
+  media: string
   version: string
   platform: string
   userName: string

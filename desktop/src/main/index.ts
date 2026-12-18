@@ -7,11 +7,11 @@ import { createTwoFilesPatch } from 'diff'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { imagePrice } from '@shared/pricing'
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerMonitor, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, Notification, powerMonitor, protocol, session, shell } from 'electron'
 import type { ApprovalAnswer, Attachment, BatchOp, Chat, McpServer, MediaOp, Message, Mode, Model, Project, RunEvent, Schedule, SendRequest, Server, Settings } from '@shared/types'
 import { AgentRun, generateMedia } from './agent'
 import * as attachments from './attachments'
-import { APP_DIR, loadSettings, saveSettings } from './config'
+import { APP_DIR, loadSettings, reloadSettings, saveSettings } from './config'
 import * as browser from './browser'
 import * as batch from './batch'
 import * as gallery from './gallery'
@@ -39,6 +39,8 @@ import * as tree from './tree'
 import * as loras from './loras'
 import * as account from './account'
 import * as lock from './lock'
+import * as migrate from './migrate'
+import * as vault from './vault'
 import * as comfylab from './comfylab'
 import * as comfysync from './comfysync'
 import * as s3 from './s3'
@@ -484,7 +486,7 @@ function withPhotos(pid: string, chat: Chat | null): Chat | null {
   const root = store.expand(project.folder)
   for (const m of chat.messages) {
     if (m.role !== 'user' || m._photos || !m._attachments?.length) continue
-    const found = m._attachments.filter((n) => MEDIA_RE.test(n)).map((n) => join(root, 'uploads', n)).filter((p) => existsSync(p))
+    const found = m._attachments.filter((n) => MEDIA_RE.test(n)).map((n) => vault.find(join(root, 'uploads', n))).filter((p) => existsSync(p))
     if (found.length) m._photos = found
   }
   return chat
@@ -525,17 +527,140 @@ function runpodKeys() {
 
 // ================================================================ IPC
 
+/** Идёт включение или выключение шифрования: окно показывает только ход работы. */
+let busy: { done: number; total: number; error?: string } | null = null
+const progress = (done: number, total: number) => {
+  busy = { done, total }
+  win?.webContents.send('vault:progress', busy)
+}
+
+function quiet() {
+  if (active.size || jobs.listJobs().some((j) => j.status === 'running')) throw new Error('Дождитесь окончания задач или остановите их')
+  if (comfysync.getState().busy) throw new Error('Идёт загрузка из ComfyUI — дождитесь её окончания')
+}
+
+async function convert(work: () => Promise<string[]>) {
+  progress(0, 1)
+  telegram.stop()
+  try {
+    const errors = await work()
+    if (errors.length) dialog.showMessageBoxSync({ type: 'warning', message: `Не удалось зашифровать файлов: ${errors.length}`, detail: errors.slice(0, 5).join('\n') + '\n\nОни остались обычными. Программа попробует снова при следующем запуске.' })
+  } catch (e) {
+    console.log('шифрование:', e)
+    dialog.showMessageBoxSync({ type: 'error', message: 'Работа прервана, данные целы', detail: `${(e as Error).message}\n\nОткройте программу ещё раз: она продолжит с того же места.` })
+  }
+  // всё перечитать с чистого листа
+  quitting = true
+  if (!process.env.VA_SHOT) app.relaunch()
+  app.exit(0)
+}
+
+/** Фото и видео для окна: расшифровываются на лету. Адрес содержит случайный ключ, чтобы страницы из предпросмотра его не знали. */
+const MEDIA_TOKEN = randomBytes(16).toString('hex')
+const TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska', mp3: 'audio/mpeg' }
+protocol.registerSchemesAsPrivileged([{ scheme: 'vault', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }])
+function serveMedia(req: Request): Response {
+  const url = new URL(req.url)
+  if (url.host !== MEDIA_TOKEN || lock.locked() || busy) return new Response(null, { status: 403 })
+  let path = decodeURIComponent(url.pathname)
+  if (/^\/[A-Za-z]:\//.test(path)) path = path.slice(1)
+  const type = TYPES[path.split('.').pop()!.toLowerCase()]
+  if (!type) return new Response(null, { status: 403 })
+  const headers: Record<string, string> = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' }
+  try {
+    const total = vault.size(path)
+    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '')
+    if (!m || (!m[1] && !m[2])) return new Response(new Uint8Array(vault.read(path)), { headers: { ...headers, 'Content-Length': String(total) } })
+    const start = m[1] ? Number(m[1]) : Math.max(0, total - Number(m[2]))
+    if (start >= total) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${total}` } })
+    const end = Math.min(total, m[1] && m[2] ? Number(m[2]) + 1 : total)
+    // большое видео — по мегабайту, по мере того как проигрыватель его читает
+    let at = start
+    const body = new ReadableStream<Uint8Array>({
+      pull: (c) => {
+        try {
+          const next = Math.min(end, at + 1024 * 1024)
+          c.enqueue(new Uint8Array(vault.readRange(path, at, next)))
+          at = next
+          if (at >= end) c.close()
+        } catch (e) {
+          c.error(e)
+        }
+      },
+    })
+    return new Response(body, { status: 206, headers: { ...headers, 'Content-Range': `bytes ${start}-${end - 1}/${total}`, 'Content-Length': String(end - start) } })
+  } catch {
+    return new Response(null, { status: 404 })
+  }
+}
+
+/** «Скачать»: обычная копия там, где выберет человек. */
+async function exportFile(path: string): Promise<string | null> {
+  const it = gallery.byPath(path)
+  const name = vault.enabled() && it?.prompt ? images.slug(it.prompt) + path.slice(path.lastIndexOf('.')) : basename(path)
+  const r = await dialog.showSaveDialog(win!, { title: 'Сохранить обычную копию', defaultPath: join(homedir(), 'Pictures', name) })
+  if (r.canceled || !r.filePath) return null
+  if (resolve(r.filePath) === resolve(path)) throw new Error('Выберите другую папку или имя')
+  writeFileSync(r.filePath, vault.read(path))
+  return r.filePath
+}
+/** Другие программы зашифрованный файл не откроют — сначала просим сохранить копию. */
+const plain = async (path: string) => (vault.sealedFile(path) ? exportFile(path) : path)
+
 function handlers() {
   // пока программа заблокирована, интерфейс не получает ничего, кроме экрана ввода кода
-  const OPEN = new Set(['lock:state', 'lock:unlock', 'lock:forgot'])
+  const OPEN = new Set(['lock:state', 'lock:unlock', 'lock:forgot', 'lock:recover'])
   const h = (channel: string, fn: (e: Electron.IpcMainInvokeEvent, ...args: any[]) => any) =>
     ipcMain.handle(channel, (e, ...args) => {
-      if (lock.locked() && !OPEN.has(channel)) throw new Error('Программа заблокирована')
+      if ((lock.locked() || busy) && !OPEN.has(channel)) throw new Error('Программа заблокирована')
       return fn(e, ...args)
     })
 
-  h('lock:state', () => ({ ...lock.state(), dark: nativeTheme.shouldUseDarkColors, account: !!loadSettings().account }))
+  h('lock:state', () => ({ ...lock.state(), busy, dark: nativeTheme.shouldUseDarkColors, account: !!loadSettings().account }))
   h('lock:unlock', (_e, code: string) => lock.unlock(code))
+  h('lock:recover', (_e, code: string, next: string) => lock.recover(String(code || ''), String(next || '')))
+
+  h('vault:state', () => ({ on: vault.enabled(), ...(vault.enabled() ? {} : migrate.preview()), old: migrate.oldCopies() }))
+  h('vault:prepare', (_e, pin: string) => {
+    const st = lock.state()
+    if (!st.enabled || st.length < 6) throw new Error('Сначала задайте код-пароль от 6 цифр')
+    const r = lock.confirm(pin)
+    if (!r.ok) throw new Error(r.error)
+    migrate.checkSpace()
+    return vault.prepare()
+  })
+  h('vault:enable', (_e, pin: string, typed: string) => {
+    const r = lock.confirm(pin)
+    if (!r.ok) throw new Error(r.error)
+    quiet()
+    migrate.plan()
+    try {
+      vault.begin(pin, typed)
+    } catch (e) {
+      rmSync(join(APP_DIR, 'before-encryption'), { recursive: true, force: true }) // ещё ни один файл не тронут
+      throw e
+    }
+    lock.rehash(pin)
+    void convert(() => migrate.run(progress))
+  })
+  h('vault:disable', (_e, pin: string) => {
+    const r = lock.confirm(pin)
+    if (!r.ok) throw new Error(r.error)
+    quiet()
+    const extra = gallery.list().map((i) => i.path)
+    void convert(async () => {
+      await migrate.disable(extra, progress)
+      lock.rehash(pin)
+      return []
+    })
+  })
+  h('vault:newCode', (_e, pin: string) => {
+    const r = lock.confirm(pin)
+    if (!r.ok) throw new Error(r.error)
+    return vault.newCode()
+  })
+  h('vault:check', () => migrate.verify((done, total) => win?.webContents.send('vault:progress', { done, total, check: true })))
+  h('vault:removeOld', () => migrate.removeOld((done, total) => win?.webContents.send('vault:progress', { done, total, check: true })))
   h('lock:forgot', async (_e, password: string) => {
     try {
       await account.verify(password)
@@ -708,7 +833,7 @@ function handlers() {
   h('chats:diff', (_e, path: string, backup: string | null) => {
     const read = (p: string | null) => {
       try {
-        return p && existsSync(p) ? readFileSync(p, 'utf-8') : ''
+        return p && existsSync(p) ? vault.read(p).toString('utf-8') : ''
       } catch {
         return ''
       }
@@ -780,7 +905,7 @@ function handlers() {
     const dir = join(APP_DIR, 'tts')
     mkdirSync(dir, { recursive: true })
     const file = join(dir, createHash('sha1').update(`${s.tts_model}|${s.tts_voice}|${text}`).digest('hex').slice(0, 16) + '.mp3')
-    if (!existsSync(file)) writeFileSync(file, await venice().speech(s.tts_model, s.tts_voice, text))
+    if (!existsSync(file)) vault.write(file, await venice().speech(s.tts_model, s.tts_voice, text))
     return file
   })
   h('voice:transcribe', (_e, bytes: Uint8Array, mime: string) => venice().transcribe(loadSettings().stt_model, bytes, mime))
@@ -809,8 +934,8 @@ function handlers() {
   const copyPng = (png: Buffer) => clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })])
   h('clipboard:image', async (_e, path: string) => {
     // PNG — байты файла как есть; JPEG — те же пиксели, переупакованные в PNG (без потерь)
-    if (/\.png$/i.test(path)) return copyPng(readFileSync(path)).then(() => true)
-    const img = nativeImage.createFromPath(path)
+    if (/\.png$/i.test(path)) return copyPng(vault.read(path)).then(() => true)
+    const img = vault.image(path)
     if (img.isEmpty()) return false
     await copyPng(img.toPNG())
     return true
@@ -989,7 +1114,7 @@ function handlers() {
   const comfyDir = () => join(store.expand(store.defaultProject().folder), 'generated', 'comfy')
   const hasDisk = () => !!secrets.get('app:runpod') && !!secrets.get('app:runpod-s3')
   comfysync.setListener((s, changed) => win && !win.isDestroyed() && win.webContents.send('comfy:sync', { ...s, changed }))
-  const pokeSync = process.env.VA_SHOT && !process.env.VA_COMFY ? () => {} : comfysync.start({ cfg: () => (hasDisk() ? bucket() : null), dir: comfyDir, running: () => comfylab.isOn(labKey()) })
+  const pokeSync = process.env.VA_SHOT && !process.env.VA_COMFY ? () => {} : comfysync.start({ cfg: () => (hasDisk() && !busy && !(vault.enabled() && !vault.opened()) ? bucket() : null), dir: comfyDir, running: () => comfylab.isOn(labKey()) })
   h('comfy:state', () => ({ ...comfysync.getState(), ready: hasDisk() }))
   h('comfy:sync', async () => comfysync.sync(await bucket(), comfyDir()))
   h('comfy:pick', async (_e, keys: string[]) => comfysync.pick(await bucket(), comfyDir(), keys))
@@ -1143,18 +1268,17 @@ function handlers() {
   h('gallery:saveImage', (_e, parentPath: string, bytes: Uint8Array, ext: string) => {
     // результат локального редактора — новой версией рядом с исходной
     const parent = gallery.ensure(parentPath)
-    const out = store.freePath(dirname(parentPath), basename(parentPath).replace(/\.[^.]+$/, '').replace(/-red(_\d+)?$/, '') + '-red.' + ext)
-    writeFileSync(out, Buffer.from(bytes))
+    const out = store.mediaPath(dirname(parentPath), basename(parentPath).replace(/\.[^.]+$/, '').replace(/-red(_\d+)?$/, '') + '-red.' + ext)
+    vault.write(out, Buffer.from(bytes))
     gallery.add({ path: out, prompt: parent.prompt, source: 'local', parent: parent.id, projectId: parent.projectId, chatId: parent.chatId })
     return out
   })
   h('gallery:saveAs', async (_e, path: string) => {
-    const r = await dialog.showSaveDialog(win!, { title: 'Сохранить картинку', defaultPath: join(homedir(), 'Pictures', basename(path)) })
-    if (r.canceled || !r.filePath) return null
-    copyFileSync(path, r.filePath)
-    return r.filePath
+    return exportFile(path)
   })
-  h('gallery:openWith', (_e, path: string) => {
+  h('gallery:openWith', async (_e, src: string) => {
+    const path = await plain(src)
+    if (!path) return ''
     for (const app of ['gimp', 'krita', 'pinta']) {
       if (which(app)) {
         spawn(app, [path], { detached: !isWin, windowsHide: true, stdio: 'ignore' }).unref()
@@ -1169,7 +1293,7 @@ function handlers() {
     const dir = join(APP_DIR, 'masks')
     mkdirSync(dir, { recursive: true })
     const file = join(dir, `mask-${Date.now()}.png`)
-    writeFileSync(file, Buffer.from(bytes))
+    vault.write(file, Buffer.from(bytes))
     return file
   })
   h('gallery:pickImages', async () => {
@@ -1187,7 +1311,10 @@ function handlers() {
     app.quit()
   })
 
-  h('shell:open', (_e, p: string) => shell.openPath(store.expand(p)))
+  h('shell:open', async (_e, p: string) => {
+    const path = await plain(store.expand(p))
+    return path ? shell.openPath(path) : ''
+  })
   h('shell:reveal', (_e, p: string) => shell.showItemInFolder(store.expand(p)))
   h('shell:external', (_e, url: string) => (/^https?:/.test(url) ? shell.openExternal(url) : undefined))
 
@@ -1195,7 +1322,7 @@ function handlers() {
   ipcMain.on('win:toggleMaximize', () => (win?.isMaximized() ? win.unmaximize() : win?.maximize()))
   ipcMain.on('win:close', () => win?.close())
   ipcMain.on('env', (e) => {
-    e.returnValue = { platform: process.platform, userName: userInfo().username, version: app.getVersion() }
+    e.returnValue = { platform: process.platform, userName: userInfo().username, version: app.getVersion(), media: MEDIA_TOKEN }
   })
 }
 
@@ -1303,7 +1430,7 @@ function tgSavePhotos(files: { bytes: Uint8Array; ext: string }[]): string[] {
   mkdirSync(dir, { recursive: true })
   return files.map((f, i) => {
     const p = store.freePath(dir, `photo-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}${files.length > 1 ? '-' + (i + 1) : ''}.${f.ext === 'jpeg' ? 'jpg' : f.ext}`)
-    writeFileSync(p, Buffer.from(f.bytes))
+    vault.write(p, Buffer.from(f.bytes))
     return p
   })
 }
@@ -1477,6 +1604,7 @@ async function tgAgent(text: string, reply: (t: string) => Promise<void>, photos
 }
 
 async function runSchedule(s: Schedule) {
+  if (busy) return
   const list = loadSettings().schedules
   saveSettings({ schedules: list.map((x) => (x.id === s.id ? { ...x, last: Date.now() / 1000 } : x)) })
   const projectId = s.projectId && store.project(s.projectId) ? s.projectId : store.defaultProject().id
@@ -1522,15 +1650,39 @@ app.on('second-instance', () => {
     win.focus()
   }
 })
+let running = false
+/** То, чему нужны чаты и галерея: при включённом шифровании — только после первого ввода кода. */
+function services(): boolean {
+  if (running) return true
+  if (vault.enabled()) {
+    reloadSettings()
+    if (vault.migrating()) {
+      void convert(() => migrate.run(progress))
+      return false
+    }
+  }
+  running = true
+  store.defaultProject() // узнать папку с фото
+  if (vault.enabled()) {
+    rmSync(join(APP_DIR, 'artifacts'), { recursive: true, force: true })
+    void vault.sweep()
+  }
+  if (secrets.get('app:telegram')) startTelegram()
+  scheduler.start(() => loadSettings().schedules || [], runSchedule)
+  return true
+}
+
 app.whenReady().then(() => {
   telegram.setTokenSource(() => secrets.get('app:telegram'))
   setServerSecrets((s) => secrets.get(`server:${s.id}`))
   // микрофон для голосового ввода
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media' || permission === 'clipboard-sanitized-write'))
   handlers()
+  protocol.handle('vault', serveMedia)
   lock.start((on) => {
     if (!win || win.isDestroyed()) return
     if (on) win.webContents.closeDevTools()
+    else if (!services()) return // продолжается прерванное шифрование
     win.webContents.send('lock:changed', on)
   })
   powerMonitor.on('suspend', () => lock.lock())
@@ -1538,9 +1690,8 @@ app.whenReady().then(() => {
   jobs.setJobsListener(() => win && !win.isDestroyed() && win.webContents.send('jobs:changed'))
   createWindow()
   textModels()
-  if (secrets.get('app:telegram')) startTelegram()
+  if (!lock.locked() || !vault.enabled()) services()
   if (!process.env.VA_SHOT || process.env.VA_FIREFOX) firefox.start(() => win && !win.isDestroyed() && win.webContents.send('firefox:changed', firefox.status()))
-  scheduler.start(() => loadSettings().schedules || [], runSchedule)
   // CI: проверка, что движок сравнения лиц (WebAssembly) запускается в собранной программе — результат в VA_SHOT/facetest.txt
   if (process.env.VA_SHOT && process.env.VA_FACETEST) {
     const icon = app.isPackaged ? join(process.resourcesPath, 'icon.png') : resolve(__dirname, '../../build/icon.png')
@@ -1557,6 +1708,7 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => app.quit())
 app.on('before-quit', () => (quitting = true))
 app.on('will-quit', () => {
+  if (vault.enabled()) rmSync(join(APP_DIR, 'artifacts'), { recursive: true, force: true })
   jobs.stopAll()
   terminal.killAll()
   browser.close()

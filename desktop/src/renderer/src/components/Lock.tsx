@@ -17,6 +17,7 @@ export function LockScreen() {
   const [wait, setWait] = useState(0)
   const [forgot, setForgot] = useState(false)
   const [password, setPassword] = useState('')
+  const [next, setNext] = useState('')
   const [busy, setBusy] = useState(false)
   const typed = useRef('')
 
@@ -58,7 +59,7 @@ export function LockScreen() {
   })
   const byPassword = async () => {
     setBusy(true)
-    const r = await api.lock.forgot(password)
+    const r = st?.vault ? await api.lock.recover(password, next) : await api.lock.forgot(password)
     setBusy(false)
     if (!r.ok) setError(r.error || 'Не получилось')
   }
@@ -68,14 +69,15 @@ export function LockScreen() {
       <div className="lock-top drag"><Lights /></div>
       <div className={`lock-box ${error ? 'bad' : ''}`} key={error && !code ? 'shake' : 'box'}>
         <Crown size={34} className="mark" />
-        <h2>{forgot ? 'Пароль от аккаунта' : 'Введите код'}</h2>
+        <h2>{!forgot ? 'Введите код' : st?.vault ? 'Код восстановления' : 'Пароль от аккаунта'}</h2>
         {forgot ? (
           <form onSubmit={(e) => {
             e.preventDefault()
             byPassword()
           }}>
-            <input className="input" type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
-            <button className="btn primary" disabled={busy || !password}>{busy ? 'Проверяю…' : 'Открыть и снять код'}</button>
+            <input className="input" type={st?.vault ? 'text' : 'password'} placeholder={st?.vault ? 'XXXX-XXXX-…' : ''} autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+            {st?.vault && <input className="input" type="password" inputMode="numeric" maxLength={8} placeholder="Новый код, от 6 до 8 цифр" value={next} onChange={(e) => setNext(e.target.value.replace(/\D/g, ''))} />}
+            <button className="btn primary" disabled={busy || !password || (st?.vault && next.length < 6)}>{busy ? 'Проверяю…' : st?.vault ? 'Открыть с новым кодом' : 'Открыть и снять код'}</button>
           </form>
         ) : (
           <>
@@ -90,7 +92,7 @@ export function LockScreen() {
           </>
         )}
         <div className="lock-note">{wait ? `Слишком много попыток. Подождите ${pause(wait)}` : error}</div>
-        {st?.account && <button className="btn ghost" onClick={() => {
+        {(st?.account || st?.vault) && <button className="btn ghost" onClick={() => {
           setForgot(!forgot)
           setError('')
         }}>{forgot ? 'Ввести код' : 'Забыли код?'}</button>}
@@ -108,6 +110,7 @@ export function LockSettings() {
   const [b, setB] = useState('')
   const load = () => api.lock.state().then((s) => {
     setSt(s)
+    window.dispatchEvent(new Event('lock-settings'))
     set({ lockOn: s.enabled })
   })
   useEffect(() => {
@@ -143,7 +146,7 @@ export function LockSettings() {
         <div style={{ flex: 1 }}><b>Код-пароль</b>
           <div className="sub">{st.enabled ? 'Спрашивается при запуске, после простоя и по Ctrl+L' : 'Программу не откроет тот, кто сел за ваш компьютер'}</div></div>
         {!edit && <button className="btn" onClick={() => open('set')}>{st.enabled ? 'Сменить' : 'Включить'}</button>}
-        {!edit && st.enabled && <button className="btn danger" onClick={() => open('remove')}>Снять</button>}
+        {!edit && st.enabled && !st.vault && <button className="btn danger" onClick={() => open('remove')}>Снять</button>}
       </div>
       {st.enabled && !edit && (
         <div className="field" style={{ margin: '12px 0 0' }}><label>Блокировать после простоя</label>
@@ -156,13 +159,12 @@ export function LockSettings() {
           save()
         }}>
           {st.enabled && field('Текущий код', cur, setCur)}
-          {edit === 'set' && <>{field('Новый код, от 4 до 8 цифр', a, setA)}{field('Ещё раз', b, setB)}</>}
-          {edit === 'set' && !st.account && <div className="hint" style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 12 }}>Запомните код: без входа в аккаунт восстановить его нельзя.</div>}
+          {edit === 'set' && <>{field('Новый код, от ' + (st.vault ? 6 : 4) + ' до 8 цифр', a, setA)}{field('Ещё раз', b, setB)}</>}
+          {edit === 'set' && !st.account && !st.vault && <div className="hint" style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 12 }}>Запомните код: без входа в аккаунт восстановить его нельзя.</div>}
           <div className="row-end"><button className="btn primary">{edit === 'set' ? 'Сохранить' : 'Снять код'}</button>
             <button type="button" className="btn ghost" onClick={() => open(null)}>Отмена</button></div>
         </form>
       )}
-      <div className="sub" style={{ marginTop: 10 }}>Код закрывает окно программы. Файлы на диске он пока не шифрует.</div>
     </div>
   )
 }

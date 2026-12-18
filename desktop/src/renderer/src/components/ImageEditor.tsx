@@ -27,6 +27,7 @@ export function ImageEditor({ path, onClose, onSaved }: { path: string; onClose(
   useEffect(() => {
     const i = new Image()
     i.onload = () => setImg(i)
+    i.crossOrigin = 'anonymous' // иначе холст нельзя сохранить
     i.src = fileUrl(path)
   }, [path])
 

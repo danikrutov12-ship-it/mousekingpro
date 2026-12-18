@@ -1,7 +1,7 @@
 // Небольшое глобальное хранилище состояния на useSyncExternalStore.
 import { useSyncExternalStore } from 'react'
 import type {
-  Attachment, Balance, Chat, ChatSummary, Job, MemoryItem, Mode, ModelsResult, Project, Settings, UpdateState,
+  Attachment, Balance, Chat, ChatSummary, Job, MemoryItem, Mode, ModelsResult, Project, Settings, UpdateState, VaultProgress,
 } from '@shared/types'
 
 export interface Artifact { kind: 'html' | 'svg' | 'mermaid' | 'file'; title: string; code?: string; path?: string }
@@ -16,6 +16,7 @@ export interface ApprovalReq { id: string; chatId: string; title: string; detail
 export interface Toast { id: number; text: string; kind?: 'error' | 'ok' }
 
 export interface State {
+  vaultBusy: VaultProgress | null // идёт шифрование: вместо программы — ход работы
   locked: boolean       // экран кода-пароля
   lockOn: boolean       // код-пароль включён
   ready: boolean
@@ -54,6 +55,7 @@ export interface State {
 }
 
 let state: State = {
+  vaultBusy: null,
   locked: false,
   lockOn: false,
   ready: false,

@@ -1,10 +1,11 @@
 // REST-клиент Venice: модели, баланс, веб-поиск, изображения, видео.
-import { createWriteStream, mkdirSync, writeFileSync } from 'node:fs'
+import { createWriteStream, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { usd } from '@shared/pricing'
 import type { Balance, Mode, Model } from '@shared/types'
+import * as vault from './vault'
 
 export class VeniceError extends Error {}
 
@@ -134,7 +135,7 @@ export class Venice {
     const s = stamp()
     return images.map((b64, i) => {
       const p = join(outDir, `image-${s}-${i + 1}.${body.format}`)
-      writeFileSync(p, Buffer.from(b64, 'base64'))
+      vault.write(p, Buffer.from(b64, 'base64'))
       return p
     })
   }
@@ -156,7 +157,7 @@ export class Venice {
       const r = await this.post('/video/retrieve', { queue_id: queueId }, 600_000)
       const ctype = r.headers.get('content-type') || ''
       if (ctype.startsWith('video/') || ctype === 'application/octet-stream') {
-        writeFileSync(path, Buffer.from(await r.arrayBuffer()))
+        vault.write(path, Buffer.from(await r.arrayBuffer()))
         return path
       }
       const status = await r.json()
@@ -175,6 +176,7 @@ export class Venice {
         const r = await fetch(url, { signal: AbortSignal.timeout(600_000) })
         if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`)
         await pipeline(Readable.fromWeb(r.body as any), createWriteStream(path))
+        vault.seal(path)
         return path
       } catch (e) {
         last = e
@@ -197,7 +199,7 @@ export class Venice {
       if (!b64) throw new VeniceError('Venice не вернул картинку')
       buf = Buffer.from(String(b64).replace(/^data:[^,]+,/, ''), 'base64')
     }
-    writeFileSync(out, buf)
+    vault.write(out, buf)
     return out
   }
 

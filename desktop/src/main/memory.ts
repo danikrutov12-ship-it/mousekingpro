@@ -1,23 +1,20 @@
 // Память между чатами: короткие факты о пользователе и проектах. Агент только предлагает — сохраняет пользователь.
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { MemoryItem } from '@shared/types'
 import { APP_DIR } from './config'
+import * as vault from './vault'
 
 const FILE = join(APP_DIR, 'memory.json')
 
 export function list(): MemoryItem[] {
-  try {
-    return JSON.parse(readFileSync(FILE, 'utf-8'))
-  } catch {
-    return []
-  }
+  return vault.readJson<MemoryItem[]>(FILE) || []
 }
 
 function save(items: MemoryItem[]) {
   mkdirSync(APP_DIR, { recursive: true })
-  writeFileSync(FILE, JSON.stringify(items, null, 2), 'utf-8')
+  vault.write(FILE, JSON.stringify(items, null, 2))
 }
 
 export function add(text: string, projectId?: string): MemoryItem {

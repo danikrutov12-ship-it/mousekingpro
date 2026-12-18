@@ -55,6 +55,30 @@ export const DEFAULTS: Settings = {
 
 let cache: Settings | null = null
 
+/** Личное в настройках: при включённом шифровании лежит в поле private (ключ даёт vault.ts). */
+const PRIVATE = ['prompts', 'user_instructions', 'ref_sets', 'schedules', 'servers', 'mcp_servers'] as const
+export const privacy: { seal(text: string): string | null | undefined; open(text: string): string | null } = { seal: () => undefined, open: () => null }
+
+function hide(data: Record<string, any>): Record<string, any> {
+  const own = Object.fromEntries(PRIVATE.filter((k) => data[k] !== undefined).map((k) => [k, data[k]]))
+  const sealed = privacy.seal(JSON.stringify(own))
+  const rest = { ...data }
+  if (sealed === undefined) {
+    delete rest.private
+    return rest
+  }
+  if (!sealed && !rest.private) return rest // включение шифрования прервалось раньше, чем дошло до настроек
+  PRIVATE.forEach((k) => delete rest[k])
+  if (sealed) rest.private = sealed // null — код ещё не введён: прежнее зашифрованное остаётся на месте
+  return rest
+}
+
+/** После ввода кода личное становится доступно. */
+export const reloadSettings = () => {
+  cache = null
+  return loadSettings()
+}
+
 /** Ключ (Venice или вход в аккаунт) лежит в файле зашифрованным ключом системного хранилища. */
 function sealed(saved: Record<string, any>, key: string): Record<string, any> {
   if (!safeStorage.isEncryptionAvailable()) {
@@ -65,7 +89,8 @@ function sealed(saved: Record<string, any>, key: string): Record<string, any> {
   return { ...saved, api_key: '', api_key_enc: key ? safeStorage.encryptString(key).toString('base64') : '' }
 }
 
-const write = (data: Record<string, any>) => {
+const write = (all: Record<string, any>) => {
+  const data = hide(all)
   mkdirSync(APP_DIR, { recursive: true })
   const tmp = SETTINGS_FILE + '.tmp'
   writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 })
@@ -81,7 +106,11 @@ export function loadSettings(): Settings {
   } catch {
     // первый запуск или повреждённый файл — берём значения по умолчанию
   }
-  const { api_key_enc: enc, ...plain } = saved
+  const { api_key_enc: enc, private: own, ...plain } = saved
+  if (own) {
+    const text = privacy.open(own)
+    if (text) Object.assign(saved, JSON.parse(text)), Object.assign(plain, JSON.parse(text))
+  }
   cache = { ...DEFAULTS, ...plain } as Settings
   if (cache.api_key && safeStorage.isEncryptionAvailable()) write(sealed(saved, cache.api_key)) // ключ из прежних версий лежал открытым
   else if (enc && !cache.api_key) {

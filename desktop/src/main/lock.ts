@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { safeStorage } from 'electron'
 import type { UnlockResult } from '@shared/types'
 import { APP_DIR } from './config'
+import * as vault from './vault'
 
 const FILE = join(APP_DIR, 'lock.json')
 const CODE = /^\d{4,8}$/
@@ -25,14 +26,15 @@ function load(): Data | null {
   try {
     raw = readFileSync(FILE)
   } catch {
-    return (data = null) // код не задан
+    // файл кода удалили, но данные зашифрованы — без кода всё равно не открыть
+    return (data = vault.enabled() ? { salt: '', hash: '', length: vault.pinLength() || 6, idleMin: 15, fails: 0, until: 0 } : null)
   }
   try {
     data = JSON.parse(raw[0] === 0x7b ? raw.toString('utf-8') : safeStorage.decryptString(raw)) as Data
   } catch {
     // файл есть, но не читается: открывать программу без кода нельзя; подойдёт пароль от аккаунта
     unreadable = true
-    data = { salt: '', hash: '', length: 4, idleMin: 15, fails: 0, until: 0 }
+    data = { salt: '', hash: '', length: vault.pinLength() || 4, idleMin: 15, fails: 0, until: 0 }
   }
   return data
 }
@@ -54,7 +56,9 @@ function check(code: string): UnlockResult {
   const d = load()
   if (!d) return { ok: true, wait: 0 }
   if (wait()) return { ok: false, wait: wait(), error: 'Слишком много попыток' }
-  if (d.hash && timingSafeEqual(digest(String(code ?? ''), d.salt), Buffer.from(d.hash, 'hex'))) {
+  // при шифровании код проверяется самой расшифровкой ключа, отдельный отпечаток кода на диске не хранится
+  const right = vault.enabled() ? vault.openPin(String(code ?? '')) : !!d.hash && timingSafeEqual(digest(String(code ?? ''), d.salt), Buffer.from(d.hash, 'hex'))
+  if (right) {
     if (d.fails) {
       d.fails = 0
       d.until = 0
@@ -77,7 +81,10 @@ const change = (v: boolean) => {
 }
 
 export const locked = () => isLocked
-export const state = () => ({ enabled: !!load(), locked: isLocked, length: load()?.length || 4, idleMin: load()?.idleMin ?? 15, wait: wait() })
+export const state = () => ({ enabled: !!load(), locked: isLocked, length: load()?.length || 4, idleMin: load()?.idleMin ?? 15, wait: wait(), vault: vault.enabled() })
+
+/** Проверить код, не открывая и не закрывая экран. */
+export const confirm = (code: string) => check(code)
 
 export function unlock(code: string): UnlockResult {
   const r = check(code)
@@ -93,13 +100,34 @@ export function set(code: string, current?: string): UnlockResult {
   if (!CODE.test(code)) return { ok: false, wait: 0, error: 'Код — от 4 до 8 цифр' }
   const r = check(current || '')
   if (!r.ok) return r
-  const salt = randomBytes(16).toString('hex')
-  data = { salt, hash: digest(code, salt).toString('hex'), length: code.length, idleMin: load()?.idleMin ?? 15, fails: 0, until: 0 }
-  persist()
+  if (vault.enabled() && code.length < 6) return { ok: false, wait: 0, error: 'При включённом шифровании нужен код от 6 цифр' }
+  put(code)
   return r
 }
 
+function put(code: string) {
+  const idleMin = load()?.idleMin ?? 15
+  const salt = randomBytes(16).toString('hex')
+  unreadable = false
+  if (vault.enabled()) vault.setPin(code)
+  data = { salt, hash: vault.enabled() ? '' : digest(code, salt).toString('hex'), length: code.length, idleMin, fails: 0, until: 0 }
+  persist()
+}
+
+/** Шифрование включили: отпечаток кода больше не нужен. Выключили — нужен снова. */
+export const rehash = put
+
+/** Забыт код при включённом шифровании: поможет только код восстановления. */
+export function recover(code: string, next: string): UnlockResult {
+  if (!/^\d{6,8}$/.test(next)) return { ok: false, wait: 0, error: 'Новый код — от 6 до 8 цифр' }
+  if (!vault.openCode(code)) return { ok: false, wait: 0, error: 'Код восстановления не подошёл' }
+  put(next)
+  change(false)
+  return { ok: true, wait: 0 }
+}
+
 export function remove(current: string): UnlockResult {
+  if (vault.enabled()) return { ok: false, wait: 0, error: 'Сначала выключите шифрование' }
   const r = check(current)
   if (r.ok) forget()
   return r
@@ -107,6 +135,7 @@ export function remove(current: string): UnlockResult {
 
 /** Снять код (его подтвердили паролем от аккаунта). */
 export function forget() {
+  if (vault.enabled()) return
   data = null
   persist()
   change(false)

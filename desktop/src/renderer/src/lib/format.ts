@@ -1,10 +1,13 @@
 // Форматирование дат, размеров, путей к файлам.
 
-/** file:// адрес для пути Linux (/home/…) и Windows (C:\\Users\\…). */
+import { api } from './api'
+
+/** Фото, видео и звук — через vault:// (расшифровка на лету), остальное — file://. Адрес для пути Linux (/home/…) и Windows (C:\\Users\\…). */
 export function fileUrl(path: string): string {
   const parts = path.split(/[\\/]/)
   const drive = /^[A-Za-z]:$/.test(parts[0]) ? parts.shift()! + '/' : ''
-  return 'file://' + (drive ? '/' + drive : '') + parts.map(encodeURIComponent).join('/')
+  const base = /\.(png|jpe?g|webp|gif|bmp|mp4|webm|mov|mkv|mp3)$/i.test(path) ? `vault://${api.media}` + (parts[0] ? '/' : '') : 'file://'
+  return base + (drive ? '/' + drive : '') + parts.map(encodeURIComponent).join('/')
 }
 
 /** Имя файла без папок — понимает оба разделителя. */

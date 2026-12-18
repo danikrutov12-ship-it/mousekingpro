@@ -22,6 +22,7 @@ export function MaskEditor({ path, onDone, onClose }: { path: string; onDone(mas
       m.fillRect(0, 0, i.naturalWidth, i.naturalHeight)
       setImg(i)
     }
+    i.crossOrigin = 'anonymous' // иначе холст нельзя сохранить
     i.src = fileUrl(path)
   }, [path])
 

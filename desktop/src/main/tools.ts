@@ -20,6 +20,7 @@ import * as firefox from './firefox'
 import { COMMAND_ENV, getJob, jobLog, startJob, stopJob } from './jobs'
 import { applyEdits, EditError, likeFile, readText, writeText as writeAs, type Edit, type TextFile } from './textfile'
 import * as tree from './tree'
+import * as vault from './vault'
 import { isWin, killTree, SHELL_NAME, shellArgv, spawnOpts, which } from './platform'
 
 export const MAX_OUTPUT = 30_000
@@ -75,7 +76,7 @@ export interface ToolContext {
 const resolvePath = (ctx: ToolContext, p?: string) => {
   let path = p || '.'
   if (path.startsWith('~')) path = join(homedir(), path.slice(1))
-  return resolve(isAbsolute(path) ? path : join(ctx.root, path))
+  return vault.find(resolve(isAbsolute(path) ? path : join(ctx.root, path)))
 }
 const inside = (root: string, p: string) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep)
 const rel = (ctx: ToolContext, p: string) => (inside(ctx.root, p) ? relative(ctx.root, p) || '.' : p)
@@ -224,6 +225,7 @@ async function readFile(ctx: ToolContext, a: { path: string; offset?: number; li
     const raw = readFileSync(p)
     const utf16 = (raw[0] === 0xff && raw[1] === 0xfe) || (raw[0] === 0xfe && raw[1] === 0xff)
     if (utf16) body = new TextDecoder(raw[0] === 0xff ? 'utf-16le' : 'utf-16be').decode(raw)
+    else if (vault.isSealed(raw)) return `${p} — зашифрованное фото или видео. Посмотреть: describe_image; изменить: инструменты картинок. Командам нужна обычная копия: попроси пользователя скачать её кнопкой «Сохранить как…».`
     else if (isBinary(raw)) return `Бинарный файл ${p} (${humanSize(raw.length)}), как текст не читается.` + (data.TABLES.has(data.extOf(p)) ? ' Это база данных: используй query_data.' : '')
     else body = readText(p).text
   }
@@ -252,6 +254,7 @@ function snapshot(ctx: ToolContext, p: string): FileChange {
   mkdirSync(dir, { recursive: true })
   const backup = join(dir, `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${basename(p)}`)
   copyFileSync(p, backup)
+  vault.seal(backup)
   return { path: p, backup }
 }
 
@@ -1049,7 +1052,7 @@ async function compareFaces(ctx: ToolContext, a: { paths: string[] }) {
       const dir = join(ctx.root, 'generated')
       mkdirSync(dir, { recursive: true })
       const file = join(dir, `faces-${Date.now()}.png`)
-      writeFileSync(file, faces.sheet(entries.slice(0, 8)))
+      vault.write(file, faces.sheet(entries.slice(0, 8)))
       ctx.media?.(file)
       out.push('', `Выровненные лица (слева направо, как в списке): ${rel(ctx, file)}`)
     } catch { /* картинка-сравнение не обязательна */ }

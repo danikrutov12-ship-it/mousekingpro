@@ -9,6 +9,7 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmS
 import { dirname, join } from 'node:path'
 import { nativeImage } from 'electron'
 import { APP_DIR } from './config'
+import * as vault from './vault'
 
 const DIR = join(APP_DIR, 'models', 'faces')
 const REV = 'd09715916a0778919a770c343533641e250b8699'
@@ -112,7 +113,7 @@ interface Bitmap { px: Buffer; w: number; h: number; scale: number }
 /** Поворот из EXIF (JPEG с телефона): nativeImage его не применяет, а лицо «на боку» не находится. */
 function exifOrientation(file: string): number {
   try {
-    const b = readFileSync(file).subarray(0, 128 * 1024)
+    const b = vault.read(file).subarray(0, 128 * 1024)
     if (b[0] !== 0xff || b[1] !== 0xd8) return 1
     let i = 2
     while (i + 4 < b.length) {
@@ -140,7 +141,7 @@ function exifOrientation(file: string): number {
 
 /** BGRA-растр (повёрнутый по EXIF, не больше max px по длинной стороне) и масштаб к исходным координатам. */
 function load(file: string, max = 1600): Bitmap {
-  let img = nativeImage.createFromPath(file)
+  let img = vault.image(file)
   if (img.isEmpty()) throw new Error(`Не открыть картинку: ${file}`)
   const { width, height } = img.getSize()
   const k = Math.min(1, max / Math.max(width, height))

@@ -17,6 +17,7 @@ import * as semantic from './semantic'
 import * as images from './images'
 import * as firefox from './firefox'
 import * as tools from './tools'
+import * as vault from './vault'
 import { explain, Venice } from './venice'
 import { SHELL_NAME } from './platform'
 
@@ -227,6 +228,9 @@ export class AgentRun {
         ? `\n## The user's personal instructions (apply in every chat)\n${personal}\n` : '')
       .replace('{instructions}', instructions
         ? `\n## Project instructions from the user${personal ? ' (more specific: they win if they conflict with the personal ones)' : ''}\n${instructions}` : '')
+    if (vault.enabled() && vault.covers(join(this.root, 'generated', 'x.png'))) prompt += '\n\n## Encrypted photos\nPhotos and videos in generated/ and uploads/ are encrypted on disk. ' +
+      'Your image tools (describe_image, editing, compare_faces) open them as usual, but shell commands and scripts cannot read them. If a command needs such a file, ' +
+      'ask the user to save a normal copy with «Сохранить как…» and give you its path. Never try to work around the encryption.'
     prompt += this.projectPrompt()
     prompt += this.serversInfo()
     prompt += this.knowledge()
@@ -459,7 +463,7 @@ export class AgentRun {
       if (Array.isArray(content) && !this.model.vision) content = textOf(content)
       if (m._images?.length) {
         content = this.model.vision && imageMsgs.includes(m)
-          ? [{ type: 'text', text: textOf(m.content) }, ...m._images.filter(existsSync).map((p) => ({ type: 'image_url' as const, image_url: { url: 'data:image/png;base64,' + readFileSync(p).toString('base64') } }))]
+          ? [{ type: 'text', text: textOf(m.content) }, ...m._images.filter(existsSync).map((p) => ({ type: 'image_url' as const, image_url: { url: 'data:image/png;base64,' + vault.read(p).toString('base64') } }))]
           : textOf(m.content) + ' [картинка убрана из контекста]'
       }
       if (this.native) {

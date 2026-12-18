@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, parse, resolve } from 'node:path'
 import type { FileChange } from '@shared/types'
 import { APP_DIR } from './config'
+import * as vault from './vault'
 
 const SKIP = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', '.mypy_cache', '.pytest_cache', '.ruff_cache', '.idea', '.tox', '.cache',
   'dist', 'build', 'out', 'target', '.next', '.gradle', 'coverage'])
@@ -158,7 +159,7 @@ export const changes = (root: string, chatId: string): Promise<{ list: FileChang
   const backup = async (f: string, b: string) => {
     await mkdir(keep, { recursive: true })
     const to = join(keep, `${Date.now()}-${randomBytes(3).toString('hex')}-${basename(f)}`)
-    await writeFile(to, await readFile(join(dir, 'blobs', b)))
+    vault.write(to, await readFile(join(dir, 'blobs', b)))
     const mode = await stat(join(root, f)).then((s) => s.mode, () => null)
     if (mode != null) await chmod(to, mode).catch(() => {})
     return to
@@ -198,7 +199,6 @@ export async function untouched(c: FileChange): Promise<boolean> {
 export async function restore(c: FileChange) {
   if (!c.backup) return rm(c.path, { force: true })
   await mkdir(dirname(c.path), { recursive: true })
-  const data = await readFile(c.backup)
-  await writeFile(c.path, data)
+  vault.write(c.path, vault.read(c.backup))
   await chmod(c.path, (await stat(c.backup)).mode).catch(() => {})
 }

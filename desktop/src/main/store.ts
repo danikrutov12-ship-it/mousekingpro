@@ -1,13 +1,14 @@
 // Проекты и чаты в JSON-файлах (формат как у версии на Python).
 import { randomBytes } from 'node:crypto'
 import {
-  copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
-  unlinkSync, writeFileSync,
+  copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync,
+  unlinkSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, extname, join, resolve, sep } from 'node:path'
 import type { Chat, ChatSummary, KnowledgeFile, Project, SearchHit } from '@shared/types'
 import { APP_DIR } from './config'
+import * as vault from './vault'
 
 export const DEFAULT_PROJECT_NAME = 'Общий'
 export const KNOWLEDGE_DIR = 'knowledge'
@@ -22,13 +23,7 @@ export function expand(p: string): string {
   return p.startsWith('~') ? join(homedir(), p.slice(1)) : p
 }
 
-function readJson<T>(path: string): T | null {
-  try {
-    return JSON.parse(readFileSync(path, 'utf-8')) as T
-  } catch {
-    return null
-  }
-}
+const readJson = vault.readJson
 
 function safeName(name: string): string {
   return name.replace(/[/\\:*?"<>|\x00-\x1f]/g, ' ').trim().slice(0, 80) || 'Проект'
@@ -42,6 +37,9 @@ export function freePath(dir: string, name: string): string {
   for (let n = 1; existsSync(dest); n++) dest = join(dir, `${stem}_${n}${ext}`)
   return dest
 }
+
+/** Имя для фото или видео: при включённом шифровании — без описания. */
+export const mediaPath = (dir: string, name: string) => freePath(dir, vault.enabled() && vault.covers(join(dir, name)) ? vault.blindName(name) : name)
 
 export function projects(): Project[] {
   mkdirSync(BASE, { recursive: true })
@@ -61,7 +59,8 @@ export function saveProject(p: Project): void {
   const dir = join(BASE, p.id)
   mkdirSync(join(dir, 'chats'), { recursive: true })
   const { chat_count: _c, updated: _u, ...clean } = p
-  writeFileSync(join(dir, 'project.json'), JSON.stringify(clean, null, 2), 'utf-8')
+  vault.write(join(dir, 'project.json'), JSON.stringify(clean, null, 2))
+  if (p.default) vault.setRoot(expand(p.folder))
 }
 
 export function createProject(name: string, description = '', folder?: string): Project {
@@ -75,7 +74,10 @@ export function createProject(name: string, description = '', folder?: string): 
 export function defaultProject(): Project {
   const all = projects()
   const marked = all.find((p) => p.default)
-  if (marked) return marked
+  if (marked) {
+    vault.setRoot(expand(marked.folder))
+    return marked
+  }
   const legacy = all.find((p) => p.name === DEFAULT_PROJECT_NAME)
   if (legacy) {
     legacy.default = true
@@ -181,9 +183,7 @@ export function saveChat(projectId: string, chat: Chat): void {
   chat.updated = now()
   const path = join(BASE, projectId, 'chats', `${chat.id}.json`)
   mkdirSync(join(BASE, projectId, 'chats'), { recursive: true })
-  const tmp = path.replace(/\.json$/, '.tmp')
-  writeFileSync(tmp, JSON.stringify(chat), 'utf-8')
-  renameSync(tmp, path)
+  vault.write(path, JSON.stringify(chat))
 }
 
 export function deleteChat(projectId: string, chatId: string): void {

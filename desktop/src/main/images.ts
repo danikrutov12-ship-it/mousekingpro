@@ -1,10 +1,11 @@
 // Все операции с картинками в одном месте: имена по описанию, метаданные в PNG, учёт в галерее и стоимость.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { imagePrice } from '@shared/pricing'
 import type { GalleryItem, Model } from '@shared/types'
 import * as gallery from './gallery'
-import { freePath } from './store'
+import { mediaPath } from './store'
+import * as vault from './vault'
 import { Venice } from './venice'
 
 export interface ImgCtx { projectId?: string; chatId?: string; safe: boolean; dir: string }
@@ -41,7 +42,7 @@ export function slug(text: string, max = 40): string {
 }
 
 const mimeOf = (p: string) => ({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' }[extname(p).toLowerCase()] || 'image/png')
-const b64 = (p: string) => readFileSync(p).toString('base64')
+const b64 = (p: string) => vault.read(p).toString('base64')
 
 // ---------------------------------------------------------------- метаданные PNG (tEXt): промпт и модель внутри файла
 
@@ -63,7 +64,7 @@ const crc32 = (buf: Buffer) => {
 export function pngMeta(file: string, entries: Record<string, string>) {
   if (!/\.png$/i.test(file)) return
   try {
-    const buf = readFileSync(file)
+    const buf = vault.read(file)
     if (buf.readUInt32BE(0) !== 0x89504e47) return
     const ihdrEnd = 8 + 8 + buf.readUInt32BE(8) + 4
     const chunks = Object.entries(entries).filter(([, v]) => v).map(([k, v]) => {
@@ -76,7 +77,7 @@ export function pngMeta(file: string, entries: Record<string, string>) {
       crc.writeUInt32BE(crc32(Buffer.concat([type, data])))
       return Buffer.concat([len, type, data, crc])
     })
-    writeFileSync(file, Buffer.concat([buf.subarray(0, ihdrEnd), ...chunks, buf.subarray(ihdrEnd)]))
+    vault.write(file, Buffer.concat([buf.subarray(0, ihdrEnd), ...chunks, buf.subarray(ihdrEnd)]))
   } catch {
     // метаданные — не главное, картинка уже сохранена
   }
@@ -121,8 +122,8 @@ async function generateOnce(api: Venice, model: Model, params: Record<string, an
   mkdirSync(ctx.dir, { recursive: true })
   const one = imagePrice(model, { ...params, variants: 1 })
   const items = images.map((img, i) => {
-    const path = freePath(ctx.dir, `${slug(String(params.prompt || 'image'))}${images.length > 1 ? '-' + (i + 1) : ''}.${format}`)
-    writeFileSync(path, Buffer.from(img, 'base64'))
+    const path = mediaPath(ctx.dir, `${slug(String(params.prompt || 'image'))}${images.length > 1 ? '-' + (i + 1) : ''}.${format}`)
+    vault.write(path, Buffer.from(img, 'base64'))
     const { prompt, ...rest } = params
     return register(path, { source: 'generate', prompt: String(prompt || ''), model: model.id, params: rest, cost: one ?? undefined, seed: p.seed }, ctx)
   })
@@ -130,7 +131,7 @@ async function generateOnce(api: Venice, model: Model, params: Record<string, an
 }
 
 const derived = (src: string, suffix: string, ctx: ImgCtx, ext = '.png') =>
-  freePath(ctx.dir, `${basename(src).replace(/\.[^.]+$/, '').replace(/-(x[24]|bez-fona|pravka)(_\d+)?$/, '')}-${suffix}${ext}`)
+  mediaPath(ctx.dir, `${basename(src).replace(/\.[^.]+$/, '').replace(/-(x[24]|bez-fona|pravka)(_\d+)?$/, '')}-${suffix}${ext}`)
 
 export async function upscale(api: Venice, src: string, scale: 2 | 4, ctx: ImgCtx): Promise<ImgResult> {
   mkdirSync(ctx.dir, { recursive: true })
@@ -170,7 +171,7 @@ async function combineOnce(api: Venice, srcs: string[], prompt: string, model: s
   mkdirSync(ctx.dir, { recursive: true })
   const parent = gallery.ensure(srcs[0], ctx.projectId)
   srcs.slice(1).forEach((s) => gallery.ensure(s, ctx.projectId))
-  const out = await api.multiEdit(model, srcs.map(b64), prompt, freePath(ctx.dir, `${slug(prompt)}-kombo.png`), ctx.safe)
+  const out = await api.multiEdit(model, srcs.map(b64), prompt, mediaPath(ctx.dir, `${slug(prompt)}-kombo.png`), ctx.safe)
   const cost = await inpaintPrice(api, model)
   const it = register(out, { source: 'combine', prompt, model, parent: parent.id, cost: cost ?? undefined, params: { inputs: srcs } }, ctx)
   return { paths: [out], cost, items: [it] }

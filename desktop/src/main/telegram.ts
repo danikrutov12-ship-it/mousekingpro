@@ -1,6 +1,6 @@
 // Управление агентом из Telegram: задачи текстом или голосом, ответы и кнопки «Разрешить / Отклонить».
-import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
+import * as vault from './vault'
 
 export interface TgHooks {
   token(): string | undefined
@@ -59,7 +59,7 @@ export async function sendFile(path: string, opts: { caption?: string; buttons?:
   const kind = opts.asDocument ? 'document' : /\.(png|jpe?g|webp)$/i.test(path) ? 'photo' : /\.(mp4|webm|mov)$/i.test(path) ? 'video' : 'document'
   const form = new FormData()
   form.append('chat_id', String(chat))
-  form.append(kind, new Blob([readFileSync(path)]), basename(path))
+  form.append(kind, new Blob([new Uint8Array(vault.read(path))]), basename(path))
   if (opts.caption) form.append('caption', opts.caption.slice(0, 1000))
   if (opts.buttons) form.append('reply_markup', JSON.stringify(keyboard(opts.buttons)))
   await api(kind === 'photo' ? 'sendPhoto' : kind === 'video' ? 'sendVideo' : 'sendDocument', form, 300_000).catch(() => {})

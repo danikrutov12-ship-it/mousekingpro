@@ -4,10 +4,11 @@
 // первое обратившееся расширение получает токен. Сайты и чужие программы без токена ничего сделать не могут.
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { APP_DIR } from './config'
+import * as vault from './vault'
 import type { FirefoxStatus } from '@shared/types'
 import * as secrets from './secrets'
 
@@ -198,6 +199,6 @@ export async function screenshot(tabId?: number): Promise<string> {
   if (!m) throw new Error('Firefox не прислал снимок')
   mkdirSync(SHOTS, { recursive: true })
   const file = join(SHOTS, `firefox-${Date.now()}.${m[1] === 'png' ? 'png' : 'jpg'}`)
-  writeFileSync(file, Buffer.from(m[2], 'base64'))
+  vault.write(file, Buffer.from(m[2], 'base64'))
   return file
 }

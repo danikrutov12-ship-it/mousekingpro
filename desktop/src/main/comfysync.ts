@@ -2,12 +2,13 @@
 // Здесь же очистка результатов на диске RunPod. Что уже забрали — в <APP_DIR>/comfy-sync.json: убранное из галереи
 // не возвращается, а файл с тем же именем, но новым содержимым (после очистки ComfyUI нумерует заново) — это новое фото.
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { APP_DIR } from './config'
 import * as gallery from './gallery'
 import * as s3 from './s3'
 import { freePath } from './store'
+import * as vault from './vault'
 
 const PREFIX = 'comfylab/output/'
 const MEDIA = /\.(png|jpe?g|webp|mp4|webm)$/i
@@ -21,16 +22,12 @@ interface Taken { sig: string; path: string }
 let taken: Record<string, Taken> | null = null
 const load = () => {
   if (taken) return taken
-  try {
-    taken = JSON.parse(readFileSync(FILE, 'utf-8'))
-  } catch {
-    taken = {}
-  }
-  return taken!
+  taken = vault.readJson<Record<string, Taken>>(FILE) || {}
+  return taken
 }
 const persist = () => {
   mkdirSync(APP_DIR, { recursive: true })
-  writeFileSync(FILE, JSON.stringify(load()))
+  vault.write(FILE, JSON.stringify(load()))
 }
 const sigOf = (o: s3.S3Object) => `${o.size}:${o.modified}`
 const nameOf = (key: string) => key.slice(PREFIX.length)
@@ -41,7 +38,7 @@ const outputs = async (cfg: s3.S3Cfg) => (await s3.list(cfg, PREFIX)).filter((o)
 const isSaved = (o: s3.S3Object) => {
   const t = load()[o.key]
   try {
-    return !!t && t.sig === sigOf(o) && statSync(t.path).size === o.size && !!gallery.byPath(t.path)
+    return !!t && t.sig === sigOf(o) && vault.size(t.path) === o.size && !!gallery.byPath(t.path)
   } catch {
     return false
   }
@@ -140,6 +137,7 @@ async function take(cfg: s3.S3Cfg, o: s3.S3Object, dir: string) {
     const path = freePath(dirname(to), parts[parts.length - 1])
     const meta = /\.png$/i.test(name) ? metaOf(readFileSync(part)) : { prompt: '' }
     renameSync(part, path)
+    vault.seal(path)
     // серия — своя папка с номером (Carousel/006); дата отличает её от новой серии с тем же номером после очистки
     const series = /^(.*\/\d+)\/[^/]+$/.exec(name)
     gallery.add({ path, source: 'comfy', ...meta, created: o.modified / 1000, ...(series ? { group: `${series[1]}@${day(o.modified)}` } : {}) })

@@ -41,6 +41,7 @@ import * as account from './account'
 import * as lock from './lock'
 import * as migrate from './migrate'
 import * as vault from './vault'
+import { mediaPathOf } from '@shared/media'
 import * as comfylab from './comfylab'
 import * as comfysync from './comfysync'
 import * as s3 from './s3'
@@ -562,8 +563,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'vault', privileges: { standard:
 function serveMedia(req: Request): Response {
   const url = new URL(req.url)
   if (url.host !== MEDIA_TOKEN || lock.locked() || busy) return new Response(null, { status: 403 })
-  let path = decodeURIComponent(url.pathname)
-  if (/^\/[A-Za-z]:\//.test(path)) path = path.slice(1)
+  const path = mediaPathOf(url)
   const type = TYPES[path.split('.').pop()!.toLowerCase()]
   if (!type) return new Response(null, { status: 403 })
   const headers: Record<string, string> = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' }

@@ -6,7 +6,7 @@ import { api } from './api'
 export function fileUrl(path: string): string {
   const parts = path.split(/[\\/]/)
   const drive = /^[A-Za-z]:$/.test(parts[0]) ? parts.shift()! + '/' : ''
-  const base = /\.(png|jpe?g|webp|gif|bmp|mp4|webm|mov|mkv|mp3)$/i.test(path) ? `vault://${api.media}` + (parts[0] ? '/' : '') : 'file://'
+  const base = /\.(png|jpe?g|webp|gif|bmp|mp4|webm|mov|mkv|mp3)$/i.test(path) ? `vault://${api.media}` : 'file://'
   return base + (drive ? '/' + drive : '') + parts.map(encodeURIComponent).join('/')
 }
 

@@ -91,7 +91,7 @@ export function BatchDialog({ paths, onClose }: { paths: string[]; onClose(): vo
               {st.cost > 0 && <span className="sub">потрачено {money(st.cost)}</span>}
             </div>
             {st.failed > 0 && <div className="error-card" style={{ marginTop: 10 }}>Не получилось: {st.failed}<br />{st.errors.slice(0, 5).join('\n')}</div>}
-            {!running && <div className="hint" style={{ marginTop: 10 }}>Готово. Папка: {st.outDir}{st.texts.length ? ' (описания — в файле «описания.txt»)' : ''}</div>}
+            {!running && <div className="hint" style={{ marginTop: 10 }}>{/[\\/]media[\\/]generated[\\/]batch-/.test(st.outDir) ? 'Готово. Результаты — в галерее.' : `Готово. Папка: ${st.outDir}`}{st.texts.length ? ' (описания — в файле «описания.txt»)' : ''}</div>}
             {st.texts.length > 0 && (
               <div className="batch-texts">{st.texts.map((t) => <div key={t.path}><img src={fileUrl(t.path)} /><p className="selectable">{t.text}</p></div>)}</div>
             )}

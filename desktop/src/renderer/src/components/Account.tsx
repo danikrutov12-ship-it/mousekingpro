@@ -143,17 +143,19 @@ function Signed({ settings }: { settings: Settings }) {
 
 export function DataFolder() {
   const [dir, setDir] = useState('')
+  const [hidden, setHidden] = useState(false)
   useEffect(() => {
     api.dataFolder.get().then(setDir)
+    api.lock.state().then((s) => setHidden(s.vault))
   }, [])
   return (
     <div className="field">
-      <label>Папка для картинок, видео и файлов</label>
+      <label>{hidden ? 'Папка для файлов' : 'Папка для картинок, видео и файлов'}</label>
       <div style={{ display: 'flex', gap: 8 }}>
         <input className="input" readOnly value={dir} />
         <button className="btn" onClick={() => api.dataFolder.pick().then((d) => d && setDir(d))}><FolderOpen size={14} />Выбрать</button>
       </div>
-      <div className="hint">Новые файлы будут появляться здесь. Прежние останутся на месте и не пропадут из галереи.</div>
+      <div className="hint">{hidden ? 'Здесь код и документы. Фото и видео зашифрованы и лежат отдельно, в скрытой папке программы.' : 'Новые файлы будут появляться здесь. Прежние останутся на месте и не пропадут из галереи.'}</div>
     </div>
   )
 }

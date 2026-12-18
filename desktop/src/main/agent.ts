@@ -228,7 +228,7 @@ export class AgentRun {
         ? `\n## The user's personal instructions (apply in every chat)\n${personal}\n` : '')
       .replace('{instructions}', instructions
         ? `\n## Project instructions from the user${personal ? ' (more specific: they win if they conflict with the personal ones)' : ''}\n${instructions}` : '')
-    if (vault.enabled() && vault.covers(join(this.root, 'generated', 'x.png'))) prompt += '\n\n## Encrypted photos\nPhotos and videos in generated/ and uploads/ are encrypted on disk. ' +
+    if (vault.enabled() && vault.mediaDir(this.root) !== join(this.root)) prompt += '\n\n## Encrypted photos\nPhotos and videos (paths like generated/photo-….png, uploads/photo-….png) are encrypted and kept in a hidden folder, so they do not appear in file listings. ' +
       'Your image tools (describe_image, editing, compare_faces) open them as usual, but shell commands and scripts cannot read them. If a command needs such a file, ' +
       'ask the user to save a normal copy with «Сохранить как…» and give you its path. Never try to work around the encryption.'
     prompt += this.projectPrompt()
@@ -690,7 +690,7 @@ export class AgentRun {
 
   /** Инструменты картинок: результаты попадают в галерею, стоимость — в шаг агента. */
   private imageHooks(): tools.ImageHooks {
-    const ctx = () => ({ projectId: this.project.id, chatId: this.chatId, safe: !!this.settings.safe_mode, dir: join(this.root, 'generated') })
+    const ctx = () => ({ projectId: this.project.id, chatId: this.chatId, safe: !!this.settings.safe_mode, dir: vault.mediaDir(this.root, 'generated') })
     const paid = <T extends { cost: number | null }>(r: T) => {
       this.extraCost += r.cost || 0
       return r
@@ -852,7 +852,7 @@ export async function generateMedia(
       cost = await api.videoQuote(params).catch(() => null)
       paths = [await api.generateVideo(params, outDir, status, stopped)]
     }
-    const rel = paths.map((p) => (p.startsWith(root) ? relative(root, p) : p))
+    const rel = paths.map((p) => vault.shown(root, p))
     const msg: Message = { role: 'assistant', content: 'Готово — сохранено в ' + rel.join(', '), _media: paths }
     if (cost != null) msg._cost = cost
     return msg

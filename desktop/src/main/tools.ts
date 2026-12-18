@@ -79,7 +79,7 @@ const resolvePath = (ctx: ToolContext, p?: string) => {
   return vault.find(resolve(isAbsolute(path) ? path : join(ctx.root, path)))
 }
 const inside = (root: string, p: string) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep)
-const rel = (ctx: ToolContext, p: string) => (inside(ctx.root, p) ? relative(ctx.root, p) || '.' : p)
+const rel = (ctx: ToolContext, p: string) => (inside(vault.HIDDEN, p) ? vault.shown(ctx.root, p) : inside(ctx.root, p) ? relative(ctx.root, p) || '.' : p)
 const outsideNote = (ctx: ToolContext, p: string) => (inside(ctx.root, p) ? '' : '  ⚠ ВНЕ ПАПКИ ПРОЕКТА')
 
 export function truncate(text: string, limit = MAX_OUTPUT): string {
@@ -1049,7 +1049,7 @@ async function compareFaces(ctx: ToolContext, a: { paths: string[] }) {
       }
     }
     try {
-      const dir = join(ctx.root, 'generated')
+      const dir = vault.mediaDir(ctx.root, 'generated')
       mkdirSync(dir, { recursive: true })
       const file = join(dir, `faces-${Date.now()}.png`)
       vault.write(file, faces.sheet(entries.slice(0, 8)))

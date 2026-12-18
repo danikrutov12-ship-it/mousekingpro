@@ -51,15 +51,16 @@ export async function prepare(srcPath: string, rootPath: string): Promise<Attach
   const src = realpathSync(srcPath)
   if (statSync(src).isDirectory()) return { kind: 'folder', name: basename(src) + '/', path: src }
   let dest = src
-  if (!inside(root, src)) {
-    const uploads = join(root, 'uploads')
+  if (!inside(root, src) && !inside(vault.HIDDEN, src)) {
+    const isMedia = IMAGE_EXT.has(extname(src).toLowerCase()) || VIDEO_EXT.has(extname(src).toLowerCase())
+    const uploads = isMedia ? vault.mediaDir(root, 'uploads') : join(root, 'uploads')
     mkdirSync(uploads, { recursive: true })
     // этот файл уже лежит в uploads (прикрепляли раньше) — берём его, а не делаем ещё одну копию
     dest = sameFile(uploads, src) || mediaPath(uploads, basename(src))
     if (dest !== src && !existsSync(dest)) copyFileSync(src, dest)
     vault.seal(dest)
   }
-  const att: Attachment = { kind: 'binary', name: basename(src), path: dest, rel: relative(root, dest), size: vault.size(dest) }
+  const att: Attachment = { kind: 'binary', name: basename(src), path: dest, rel: vault.shown(root, dest), size: vault.size(dest) }
   const ext = extname(dest).toLowerCase()
   if (isArchive(dest)) {
     const target = defaultExtractDir(dest)

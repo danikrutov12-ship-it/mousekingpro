@@ -39,7 +39,10 @@ export function add(item: Omit<GalleryItem, 'id' | 'created'> & { created?: numb
   return full
 }
 
-export const byPath = (path: string) => load().items.find((i) => i.path === path || i.aliases?.includes(path))
+export const byPath = (path: string) => {
+  const now = vault.find(path)
+  return load().items.find((i) => i.path === path || i.path === now || i.aliases?.includes(path))
+}
 export const byId = (id: string) => load().items.find((i) => i.id === id)
 
 export function update(id: string, patch: Partial<GalleryItem>) {
@@ -94,6 +97,13 @@ export function list(): GalleryItem[] {
   if (!load().imported) importFromChats()
   if (!load().deduped) dedupeOwn()
   if (!load().videos) importVideos()
+  // фото могли переехать в скрытую папку
+  let moved = false
+  for (const i of load().items) {
+    const p = existsSync(i.path) ? i.path : vault.find(i.path)
+    if (p !== i.path) moved = !!(i.path = p)
+  }
+  if (moved) persist()
   return load().items.filter((i) => existsSync(i.path)).sort((a, b) => b.created - a.created)
 }
 

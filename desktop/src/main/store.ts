@@ -176,7 +176,13 @@ export function newChat(): Chat {
 }
 
 export function loadChat(projectId: string, chatId: string): Chat | null {
-  return readJson<Chat>(join(BASE, projectId, 'chats', `${chatId}.json`))
+  const chat = readJson<Chat>(join(BASE, projectId, 'chats', `${chatId}.json`))
+  // фото могли переехать в скрытую папку — в ленте нужны нынешние пути, по ним их узнаёт галерея
+  if (chat && vault.enabled()) for (const m of chat.messages) {
+    if (m._media) m._media = m._media.map(vault.find)
+    if (m._photos) m._photos = m._photos.map(vault.find)
+  }
+  return chat
 }
 
 export function saveChat(projectId: string, chat: Chat): void {

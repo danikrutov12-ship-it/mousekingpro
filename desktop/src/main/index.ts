@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createTwoFilesPatch } from 'diff'
 import { homedir, tmpdir, userInfo } from 'node:os'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { imagePrice } from '@shared/pricing'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, Notification, powerMonitor, protocol, session, shell } from 'electron'
 import type { ApprovalAnswer, Attachment, BatchOp, Chat, McpServer, MediaOp, Message, Mode, Model, Project, RunEvent, Schedule, SendRequest, Server, Settings } from '@shared/types'
@@ -434,15 +434,15 @@ async function runMedia(req: SendRequest, settings: Settings, project: Project, 
       status('Генерирую изображение…')
       try {
         const { model: _m, ...rest } = params
-        const r = await images.generate(venice(), req.model, rest, { projectId: project.id, chatId: chat.id, safe: !!settings.safe_mode, dir: join(root, 'generated') })
-        msg = { role: 'assistant', content: 'Готово — сохранено в ' + r.paths.map((p) => relative(root, p)).join(', ') +
+        const r = await images.generate(venice(), req.model, rest, { projectId: project.id, chatId: chat.id, safe: !!settings.safe_mode, dir: vault.mediaDir(root, 'generated') })
+        msg = { role: 'assistant', content: 'Готово — сохранено в ' + r.paths.map((p) => vault.shown(root, p)).join(', ') +
           (r.fallback ? `\n\n_Модель ${r.fallback.from} отказала на стороне поставщика — сделано на ${r.fallback.to}._` : ''), _media: r.paths }
         if (r.cost != null) msg._cost = r.cost
       } catch (e) {
         msg = { role: 'assistant', content: (e as Error).message, _error: true }
       }
     } else {
-      msg = await generateMedia(settings, 'video', req.model, params, join(root, 'generated'), root, status, () => stopped)
+      msg = await generateMedia(settings, 'video', req.model, params, vault.mediaDir(root, 'generated'), root, status, () => stopped)
       // видео — в галерею; если делали по фото, оно становится «версией» этого фото
       const photo = req.attachments.find((a) => a.kind === 'image')?.path || req.refPaths?.[0]
       for (const p of msg._media || []) {
@@ -497,7 +497,7 @@ function withPhotos(pid: string, chat: Chat | null): Chat | null {
 async function runOp(op: MediaOp, settings: Settings, chat: Chat, root: string, push: (m: Message) => void, status: (s: string) => void) {
   const api = venice()
   active.set(chat.id, { projectId: '', stop: () => {} })
-  const ctx = { projectId: findChat(chat.id)?.projectId, chatId: chat.id, safe: !!settings.safe_mode, dir: join(root, 'generated') }
+  const ctx = { projectId: findChat(chat.id)?.projectId, chatId: chat.id, safe: !!settings.safe_mode, dir: vault.mediaDir(root, 'generated') }
   try {
     status({ upscale: 'Увеличиваю…', background: 'Убираю фон…', edit: 'Меняю картинку…', combine: 'Объединяю картинки…' }[op.kind])
     const r = op.kind === 'upscale' ? await images.upscale(api, op.path, op.scale, ctx)
@@ -505,7 +505,7 @@ async function runOp(op: MediaOp, settings: Settings, chat: Chat, root: string, 
       : op.kind === 'edit' ? await images.edit(api, op.path, op.prompt, op.model, ctx)
       : await images.combine(api, op.paths, op.prompt, op.model, ctx)
     const note = r.fallback ? `\n\n_Модель ${r.fallback.from} отказала на стороне поставщика — сделано на ${r.fallback.to}._` : ''
-    const msg: Message = { role: 'assistant', content: 'Готово — сохранено в ' + r.paths.map((p) => relative(root, p)).join(', ') + note, _media: r.paths }
+    const msg: Message = { role: 'assistant', content: 'Готово — сохранено в ' + r.paths.map((p) => vault.shown(root, p)).join(', ') + note, _media: r.paths }
     if (r.cost != null) msg._cost = r.cost
     push(msg)
   } catch (e) {
@@ -605,6 +605,13 @@ async function exportFile(path: string): Promise<string | null> {
   return r.filePath
 }
 /** Другие программы зашифрованный файл не откроют — сначала просим сохранить копию. */
+const NOTE = { type: 'info' as const, message: 'Фото зашифрованы', detail: 'Они лежат в скрытой папке и открываются только здесь, в галерее и чатах. Обычную копию даёт «Сохранить как…».' }
+/** Папка с зашифрованными фото в проводнике бесполезна — объясняем. */
+const hiddenNote = (p: string) => {
+  if (!p.startsWith(vault.HIDDEN) || !existsSync(p) || !statSync(p).isDirectory()) return false
+  dialog.showMessageBoxSync(win!, NOTE)
+  return true
+}
 const plain = async (path: string) => (vault.sealedFile(path) ? exportFile(path) : path)
 
 function handlers() {
@@ -1111,7 +1118,7 @@ function handlers() {
   })
   h('lab:files', async () => comfylab.files(await bucket()))
   // результаты — сами в галерею (main/comfysync.ts)
-  const comfyDir = () => join(store.expand(store.defaultProject().folder), 'generated', 'comfy')
+  const comfyDir = () => vault.mediaDir(store.expand(store.defaultProject().folder), 'generated', 'comfy')
   const hasDisk = () => !!secrets.get('app:runpod') && !!secrets.get('app:runpod-s3')
   comfysync.setListener((s, changed) => win && !win.isDestroyed() && win.webContents.send('comfy:sync', { ...s, changed }))
   const pokeSync = process.env.VA_SHOT && !process.env.VA_COMFY ? () => {} : comfysync.start({ cfg: () => (hasDisk() && !busy && !(vault.enabled() && !vault.opened()) ? bucket() : null), dir: comfyDir, running: () => comfylab.isOn(labKey()) })
@@ -1209,7 +1216,7 @@ function handlers() {
     const cur = list.find((m) => m.id === s.text_model)
     return s.vision_model || (cur?.vision ? cur.id : list.filter((m) => m.vision).sort((a, b) => (a.pricing?.input?.usd ?? 9) - (b.pricing?.input?.usd ?? 9))[0]?.id) || s.text_model
   }
-  const galleryDir = (pid?: string) => join(store.expand((pid && store.project(pid)) ? store.project(pid)!.folder : store.defaultProject().folder), 'generated')
+  const galleryDir = (pid?: string) => vault.mediaDir(store.expand((pid && store.project(pid)) ? store.project(pid)!.folder : store.defaultProject().folder), 'generated')
 
   h('gallery:list', () => gallery.list())
   h('gallery:update', (_e, id: string, patch) => gallery.update(id, patch))
@@ -1312,10 +1319,14 @@ function handlers() {
   })
 
   h('shell:open', async (_e, p: string) => {
+    if (hiddenNote(p)) return ''
     const path = await plain(store.expand(p))
     return path ? shell.openPath(path) : ''
   })
-  h('shell:reveal', (_e, p: string) => shell.showItemInFolder(store.expand(p)))
+  h('shell:reveal', (_e, p: string) => {
+    if (!vault.sealedFile(p)) shell.showItemInFolder(store.expand(p))
+    else dialog.showMessageBoxSync(win!, NOTE)
+  })
   h('shell:external', (_e, url: string) => (/^https?:/.test(url) ? shell.openExternal(url) : undefined))
 
   ipcMain.on('win:minimize', () => win?.minimize())
@@ -1401,7 +1412,7 @@ async function tgImageOp(fn: (api: Venice, ctx: images.ImgCtx) => Promise<images
   await reply(`⏳ ${label}…`)
   const def = store.defaultProject()
   try {
-    const r = await fn(venice(), { projectId: def.id, safe: !!loadSettings().safe_mode, dir: join(store.expand(def.folder), 'generated') })
+    const r = await fn(venice(), { projectId: def.id, safe: !!loadSettings().safe_mode, dir: vault.mediaDir(store.expand(def.folder), 'generated') })
     if (r.cost) spend.add(r.cost)
     const first = r.items[0]
     const note = r.fallback ? `⚠️ ${r.fallback.from} отказала — сделано на ${r.fallback.to}` : ''
@@ -1426,7 +1437,7 @@ async function tgGenerate(prompt: string, reply: (t: string) => Promise<void>) {
 }
 
 function tgSavePhotos(files: { bytes: Uint8Array; ext: string }[]): string[] {
-  const dir = join(store.expand(store.defaultProject().folder), 'uploads', 'telegram')
+  const dir = vault.mediaDir(store.expand(store.defaultProject().folder), 'uploads', 'telegram')
   mkdirSync(dir, { recursive: true })
   return files.map((f, i) => {
     const p = store.freePath(dir, `photo-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}${files.length > 1 ? '-' + (i + 1) : ''}.${f.ext === 'jpeg' ? 'jpg' : f.ext}`)
@@ -1665,7 +1676,10 @@ function services(): boolean {
   store.defaultProject() // узнать папку с фото
   if (vault.enabled()) {
     rmSync(join(APP_DIR, 'artifacts'), { recursive: true, force: true })
-    void vault.sweep()
+    void vault.sweep().then(() => {
+      // картинки из папок, которых галерея раньше не знала: иначе их стало бы негде посмотреть
+      if (vault.takeLoose()) for (const p of vault.walk(vault.HIDDEN)) if (!/^(generated|uploads)[\\/]/.test(vault.shown('', p))) gallery.ensure(p)
+    }).catch((e) => console.log('шифрование:', e.message))
   }
   if (secrets.get('app:telegram')) startTelegram()
   scheduler.start(() => loadSettings().schedules || [], runSchedule)

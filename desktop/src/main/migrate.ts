@@ -6,7 +6,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, 
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { APP_DIR, saveSettings } from './config'
+import type { Settings } from '@shared/types'
+import { APP_DIR, loadSettings, saveSettings } from './config'
 import * as store from './store'
 import * as vault from './vault'
 
@@ -19,16 +20,17 @@ const tick = () => new Promise((r) => setImmediate(r))
 /** Что будет зашифровано: число файлов и объём. */
 export function preview() {
   vault.setRoot(store.expand(store.defaultProject().folder))
-  const files = [...vault.appFiles(), ...vault.mediaFiles()]
+  const files = [...vault.appFiles(), ...vault.mediaFiles(), ...vault.looseMedia()]
   return { files: files.length, size: files.reduce((n, f) => n + statSync(f).size, 0) }
 }
 
 export function checkSpace() {
   const { size } = preview()
-  for (const dir of [APP_DIR, store.expand(store.defaultProject().folder)]) {
-    const fs = statfsSync(dir)
-    if (fs.bavail * fs.bsize < size * 1.2 + 300e6) throw new Error(`Мало места на диске: нужно около ${Math.ceil((size * 1.2 + 300e6) / 1e9)} ГБ свободных`)
-  }
+  // и зашифрованные файлы, и прежние копии лежат в папке данных; если фото на другом диске, место нужно под то и другое
+  const other = statSync(APP_DIR).dev !== statSync(store.expand(store.defaultProject().folder)).dev
+  const need = size * (other ? 2.2 : 1.2) + 300e6
+  const fs = statfsSync(APP_DIR)
+  if (fs.bavail * fs.bsize < need) throw new Error(`Мало места на диске: нужно около ${Math.ceil(need / 1e9)} ГБ свободных`)
 }
 
 /** До первого изменения: список всех файлов и новых имён. */
@@ -36,7 +38,7 @@ export function plan() {
   if (existsSync(OLD)) throw new Error('Сначала удалите незашифрованные копии прошлого раза')
   mkdirSync(OLD, { recursive: true, mode: 0o700 })
   const entry = (src: string, dst: string, i: number): Entry => ({ src, dst, old: join(OLD, 'files', `${String(i).padStart(5, '0')}-${basename(src)}`) })
-  const media = vault.mediaFiles().map((p) => [p, /[\\/]generated[\\/]comfy[\\/]/.test(p) ? p : join(dirname(p), vault.blindName(p))])
+  const media = [...vault.mediaFiles(), ...vault.looseMedia()].map((p) => [p, vault.hiddenPath(p)])
   const list = [...media, ...vault.appFiles().map((p) => [p, p])].map(([s, d], i) => entry(s, d, i))
   writeFileSync(PLAN, JSON.stringify(list), { mode: 0o600, flush: true })
   // в настройках лежат промпты и инструкции — их тоже сохраняем как было
@@ -81,6 +83,7 @@ function one(e: Entry, map: Map<string, string>) {
   }
   const { atime, mtime } = statSync(from)
   const ready = e.dst + '.sealed'
+  mkdirSync(dirname(e.dst), { recursive: true, mode: 0o700 })
   vault.replace(ready, vault.encrypt(data), data)
   utimesSync(ready, atime, mtime)
   if (!saved) moveAway(e.src, e.old)
@@ -90,8 +93,8 @@ function one(e: Entry, map: Map<string, string>) {
 export async function run(progress: Progress): Promise<string[]> {
   // без плана продолжать нечего: сбой случился до первого файла
   const list: Entry[] = existsSync(PLAN) ? JSON.parse(readFileSync(PLAN, 'utf-8')) : []
-  const map = new Map(list.filter((e) => e.src !== e.dst).map((e) => [e.src, e.dst]))
-  vault.saveMoved(Object.fromEntries(map))
+  vault.saveMoved(Object.fromEntries(list.filter((e) => e.src !== e.dst).map((e) => [e.src, e.dst])))
+  const map = vault.allMoves()
   const errors: string[] = []
   for (const [i, e] of list.entries()) {
     try {
@@ -108,7 +111,9 @@ export async function run(progress: Progress): Promise<string[]> {
   // снимки папки для отката команд: могли попасть незашифрованные фото, создаются заново
   if (existsSync(join(APP_DIR, 'trees')) && !existsSync(join(OLD, 'trees'))) moveAway(join(APP_DIR, 'trees'), join(OLD, 'trees'))
   rmSync(join(APP_DIR, 'artifacts'), { recursive: true, force: true })
-  vault.finish()
+  store.defaultProject() // папка проектов
+  for (const d of new Set(list.filter((e) => e.src !== e.dst).map((e) => dirname(e.src)))) vault.prune(d)
+  vault.finish(list.some((e) => e.dst.startsWith(vault.HIDDEN) && !/^(generated|uploads)[\\/]/.test(vault.shown('', e.dst))))
   return errors
 }
 
@@ -126,10 +131,10 @@ export async function verify(progress: Progress): Promise<{ ok: number; missing:
   const r = { ok: 0, missing: 0, bad: [] as string[] }
   for (const [i, e] of list.entries()) {
     if (!existsSync(e.old)) r.ok++
-    else if (!existsSync(e.dst)) r.missing++ // удалили уже после включения шифрования
+    else if (!existsSync(vault.find(e.dst))) r.missing++ // удалили уже после включения шифрования
     else try {
       const now = vault.read(e.dst)
-      if (vault.enabled() && !vault.sealedFile(e.dst)) throw new Error('не зашифрован')
+      if (vault.enabled() && !vault.sealedFile(vault.find(e.dst))) throw new Error('не зашифрован')
       if (vault.MEDIA.test(e.dst) && !now.equals(readFileSync(e.old))) throw new Error('отличается от исходного')
       r.ok++
     } catch (err) {
@@ -159,16 +164,55 @@ export async function removeOld(progress: Progress) {
 // ---------------------------------------------------------------- выключение
 
 export async function disable(extra: string[], progress: Progress) {
-  store.defaultProject() // папка с фото
-  const list = [...new Set([...vault.sealedMedia(), ...vault.movedPaths(), ...extra, ...vault.appFiles()])].filter((p) => vault.sealedFile(p))
-  for (const [i, p] of list.entries()) {
-    const { atime, mtime } = statSync(p)
-    const data = vault.read(p) // ошибка здесь остановит всё: ключи останутся, данные целы
-    vault.replace(p, data, data)
-    utimesSync(p, atime, mtime)
-    if (i % 3 === 0 || i === list.length - 1) progress(i + 1, list.length)
+  const root = store.expand(store.defaultProject().folder)
+  const media = [...new Set([...vault.sealedMedia(), ...vault.movedPaths(), ...extra])].filter((p) => vault.sealedFile(p))
+  const app = vault.appFiles().filter((p) => vault.sealedFile(p))
+  const total = media.length + app.length
+  const bytes = media.reduce((n, p) => n + statSync(p).size, 0)
+  mkdirSync(root, { recursive: true })
+  const fs = statfsSync(root)
+  if (fs.bavail * fs.bsize < bytes + 300e6) throw new Error('Мало места на диске, чтобы расшифровать файлы')
+  let done = 0
+  const step = async () => {
+    if (++done % 3 === 0 || done === total) progress(done, total)
     await tick()
   }
+  // 1. обычные копии фото — обратно в папку проектов; зашифрованные пока остаются
+  const map = new Map<string, string>()
+  for (const p of media) {
+    const { atime, mtime } = statSync(p)
+    const data = vault.read(p) // ошибка здесь остановит всё: ключи останутся, данные целы
+    let to = p
+    if (p.startsWith(vault.HIDDEN)) {
+      to = join(root, vault.shown(root, p))
+      mkdirSync(dirname(to), { recursive: true })
+      // такой файл уже есть: либо наш, от прерванной попытки, либо чужой — его не трогаем
+      if (existsSync(to) && !readFileSync(to).equals(data)) to = store.freePath(dirname(to), basename(to))
+      map.set(p, to)
+    }
+    vault.replace(to, data, data)
+    utimesSync(to, atime, mtime)
+    await step()
+  }
+  // 2. чаты и галерея — уже с новыми путями
+  vault.saveMoved(Object.fromEntries(map))
+  const moves = vault.allMoves()
+  for (const p of app) {
+    let data = vault.read(p)
+    if (/\.json$/i.test(p)) {
+      try {
+        data = Buffer.from(JSON.stringify(repath(JSON.parse(data.toString('utf-8')), moves)), 'utf-8')
+      } catch {
+        // не JSON — как есть
+      }
+    }
+    vault.replace(p, data, data)
+    await step()
+  }
+  const sets = repath(loadSettings().ref_sets || [], moves) as Settings['ref_sets']
   vault.drop()
-  saveSettings({})
+  saveSettings({ ref_sets: sets })
+  // 3. всё переведено — зашифрованные копии больше не нужны
+  for (const p of map.keys()) rmSync(p, { force: true })
+  vault.prune(vault.HIDDEN)
 }

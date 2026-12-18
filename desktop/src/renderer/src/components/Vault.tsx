@@ -101,7 +101,7 @@ export function VaultSettings() {
             {mode === 'on' && <div className="field"><label>Введите последние 4 знака, когда запишете</label>
               <input className="input" style={{ width: 160, letterSpacing: 4 }} maxLength={4} autoFocus value={typed} onChange={(e) => setTyped(e.target.value.toUpperCase())} /></div>}
           </>}
-          {mode === 'on' && code && <div className="sub" style={{ marginBottom: 12 }}>Другие программы и команды агента не смогут открыть эти фото: для них есть «Сохранить как…». Код, документы и распакованные архивы останутся обычными. Исходные файлы сохранятся отдельно, пока вы сами их не удалите.</div>}
+          {mode === 'on' && code && <div className="sub" style={{ marginBottom: 12 }}>Другие программы и команды агента не смогут открыть эти фото: для них есть «Сохранить как…». Фото исчезнут из папки проектов и будут лежать в скрытой папке программы. Туда же переедут папки, где только фото. Код, документы и распакованные архивы останутся на месте обычными. Исходные файлы сохранятся отдельно, пока вы сами их не удалите.</div>}
           {mode === 'off' && <div className="sub" style={{ marginBottom: 12 }}>Все файлы снова станут обычными, их увидит любой, кто откроет папку.</div>}
           <div className="row-end">
             <button className="btn primary" disabled={busy || (code ? mode === 'on' && typed.length < 4 : pin.length < 4)}>{busy ? 'Подождите…' : mode === 'on' ? (code ? 'Зашифровать' : 'Дальше') : mode === 'off' ? 'Расшифровать всё' : code ? 'Готово' : 'Показать'}</button>

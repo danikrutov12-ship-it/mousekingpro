@@ -2,12 +2,14 @@
 // завёрнутым дважды — кодом-паролем (и поверх системным хранилищем) и кодом восстановления.
 // Чтение само понимает, зашифрован ли файл, поэтому обычные файлы (код, документы) работают как раньше.
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, scryptSync } from 'node:crypto'
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { nativeImage, safeStorage, type NativeImage } from 'electron'
 import { APP_DIR, privacy } from './config'
 
 const FILE = join(APP_DIR, 'vault.json')
+/** Зашифрованные фото и видео лежат здесь, а не на виду в папке проектов (Windows: AppData — скрытая, Linux: ~/.local). */
+export const HIDDEN = join(APP_DIR, 'media')
 const MOVED = join(APP_DIR, 'vault-names.json')
 const MAGIC = Buffer.from('MKPVAULT')
 const HEAD = 32 // метка 8, версия 1, запас 3, соль 16, запас 4
@@ -16,7 +18,7 @@ const TAG = 16
 const SCRYPT = { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }
 export const MEDIA = /\.(png|jpe?g|webp|gif|bmp|mp4|webm|mov|mkv)$/i
 
-interface Meta { v: 1; salt: string; pin: string; recovery: string; length: number; migrating?: boolean; os: boolean; roots?: string[] }
+interface Meta { v: 1; salt: string; pin: string; recovery: string; length: number; migrating?: boolean; os: boolean; roots?: string[]; loose?: boolean; hidden?: boolean }
 let meta: Meta | null | undefined
 let key: Buffer | null = null
 
@@ -106,10 +108,18 @@ const APP_FILES = ['gallery.json', 'memory.json', 'comfy-sync.json', 'vault-name
 export const isAppData = (p: string) => APP_FILES.includes(p) || APP_DIRS.some((d) => under(d, p))
 /** Фото и видео в generated/ (с подпапками) и прямо в uploads/; распакованные архивы не трогаем — там может быть код. */
 export function isPrivateMedia(p: string): boolean {
-  if (!root || !MEDIA.test(p) || !under(root, p)) return false
+  if (!MEDIA.test(p)) return false
+  if (under(HIDDEN, p)) return true
+  if (!root || !under(root, p)) return false
   const parts = relative(root, p).split(sep)
   return parts[0] === 'generated' || (parts[0] === 'uploads' && (parts.length === 2 || (parts.length === 3 && parts[1] === 'telegram')))
 }
+/** Папка проекта «Общий»? Только её фото и видео прячутся. */
+const hides = (dir: string) => enabled() && !!root && resolve(dir) === root
+/** Куда класть фото и видео проекта: generated, uploads… */
+export const mediaDir = (dir: string, ...sub: string[]) => join(hides(dir) ? HIDDEN : dir, ...sub)
+/** Путь для чата и модели: «generated/photo-1.png», где бы файл ни лежал на самом деле. */
+export const shown = (dir: string, p: string) => (under(HIDDEN, p) ? relative(HIDDEN, p) : under(resolve(dir), p) ? relative(dir, p) : p)
 export const covers = (path: string) => {
   const p = resolve(path)
   return isAppData(p) || isPrivateMedia(p)
@@ -125,10 +135,15 @@ export const saveMoved = (m: Record<string, string>) => {
   moved = { ...Object.fromEntries(Object.entries(names()).map(([k, v]) => [k, m[v] ?? v])), ...m }
   write(MOVED, JSON.stringify(moved))
 }
+/** Все прежние пути, в том числе от прошлых включений, → нынешние. */
+export const allMoves = () => new Map(Object.entries(names()))
 export const movedPaths = () => Object.values(names())
 export function find(path: string): string {
   if (existsSync(path) || (enabled() && !key)) return path
-  return names()[path] || path
+  const p = names()[path]
+  if (p) return p
+  const here = root && under(root, resolve(path)) && join(HIDDEN, relative(root, resolve(path)))
+  return here && existsSync(here) ? here : path
 }
 
 export function read(path: string): Buffer {
@@ -292,7 +307,14 @@ export function begin(pin: string, typed: string) {
   persist({ v: 1, ...pinPart(pin, key), recovery: wrap(codeKey(draft.code), key).toString('base64'), migrating: true, roots: root ? [root] : [] })
   draft = null
 }
-export const finish = () => persist({ ...load()!, migrating: undefined })
+export const finish = (loose = false) => persist({ ...load()!, migrating: undefined, loose: loose || undefined, hidden: true })
+/** Один раз после включения: есть фото, которых не было в галерее. */
+export const takeLoose = () => {
+  const m = load()
+  if (!m?.loose) return false
+  persist({ ...m, loose: undefined })
+  return true
+}
 
 export function openPin(pin: string): boolean {
   const m = load()
@@ -353,11 +375,60 @@ export function walk(dir: string, out: string[] = []): string[] {
 export const appFiles = () => [...APP_DIRS.flatMap((d) => walk(d)), ...APP_FILES.filter((f) => existsSync(f))]
 export const mediaFiles = () => (root ? [...walk(join(root, 'generated')), ...walk(join(root, 'uploads'))].filter(isPrivateMedia) : [])
 /** Всё зашифрованное во всех папках, которые когда-либо были выбраны. */
-export const sealedMedia = () => [...new Set([...(load()?.roots || []), ...(root ? [root] : [])])].flatMap((r) => [...walk(join(r, 'generated')), ...walk(join(r, 'uploads'))]).filter(sealedFile)
+/** Папки «Общего», где лежат одни только фото и видео (например, снимки проверок). */
+export function looseMedia(): string[] {
+  if (!root) return []
+  let dirs: string[] = []
+  try {
+    dirs = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.') && !['generated', 'uploads', 'knowledge'].includes(e.name)).map((e) => e.name)
+  } catch {
+    return []
+  }
+  return dirs.map((d) => walk(join(root, d))).filter((l) => l.length && l.every((p) => MEDIA.test(p))).flat()
+}
+/** Имя в скрытой папке: случайное, кроме нумерованных файлов ComfyUI. */
+export const hiddenPath = (p: string) => {
+  const to = join(HIDDEN, relative(root, p))
+  return relative(root, p).startsWith(join('generated', 'comfy') + sep) ? to : join(dirname(to), blindName(p))
+}
+/** Убрать опустевшие папки, непустые не трогаем. */
+export function prune(dir: string) {
+  try {
+    for (const e of readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) prune(join(dir, e.name))
+    rmdirSync(dir)
+  } catch {
+    // в папке что-то есть
+  }
+}
+export const sealedMedia = () => [...walk(HIDDEN).filter(sealedFile), ...new Set([...(load()?.roots || []), ...(root ? [root] : [])])].flatMap((r) => [...walk(join(r, 'generated')), ...walk(join(r, 'uploads'))]).filter(sealedFile)
 
 /** При запуске: то, что появилось обычным файлом (например, команда агента сохранила картинку). */
 export async function sweep() {
-  for (const p of [...appFiles(), ...mediaFiles()]) {
+  // фото, оказавшиеся на виду, переезжают в скрытую папку; новые пути записываем до переноса
+  // первый запуск после версии, которая шифровала прямо в папке проектов: забираем и папки с одними фото
+  const first = !load()?.hidden
+  const loose = first ? looseMedia() : []
+  let failed = false
+  const moves = [...mediaFiles(), ...loose].map((p) => [p, hiddenPath(p)] as const).map(([p, to]) => [p, existsSync(to) ? join(dirname(to), blindName(p)) : to] as const)
+  if (moves.length) saveMoved(Object.fromEntries(moves))
+  for (const [p, to] of moves) {
+    if (!key || !enabled()) return
+    try {
+      const { atime, mtime } = statSync(p)
+      const b = readFileSync(p)
+      mkdirSync(dirname(to), { recursive: true, mode: 0o700 })
+      replace(to, isSealed(b) ? b : encrypt(b), isSealed(b) ? decrypt(b) : b)
+      utimesSync(to, atime, mtime)
+      rmSync(p)
+    } catch (e) {
+      failed = true
+      console.log('не убрано:', (e as Error).message)
+    }
+    await new Promise((r) => setImmediate(r))
+  }
+  for (const d of new Set(moves.map(([p]) => relative(root, p).split(sep)[0]))) prune(join(root, d))
+  if (first && !failed && root) persist({ ...load()!, hidden: true, loose: loose.length > 0 || load()!.loose })
+  for (const p of [...appFiles(), ...walk(HIDDEN)]) {
     if (!key || !enabled()) return
     try {
       seal(p)

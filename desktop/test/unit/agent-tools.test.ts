@@ -99,7 +99,8 @@ describe('правка файлов', () => {
 })
 
 describe('откат команд', () => {
-  const cmd = (code: string) => ({ command: `"${process.execPath}" -e "${code}"` })
+  // PowerShell запускает путь в кавычках только через &
+  const cmd = (code: string) => ({ command: `${process.platform === 'win32' ? '& ' : ''}"${process.execPath}" -e "${code}"` })
   for (const repo of [false, true]) {
     it(`изменённые, созданные и удалённые файлы (${repo ? 'git' : 'без git'})`, async () => {
       put('keep.txt', 'не трогать')

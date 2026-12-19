@@ -160,6 +160,19 @@ describe('шифрование', () => {
     }
   }, 120_000)
 
+  it('новый пользователь: ни настроек, ни чатов, ни фото ещё нет', async () => {
+    let a = await boot()
+    a.store.createProject('Общий', '', ROOT())
+    a.store.defaultProject()
+    expect(existsSync(join(APP(), 'settings.json'))).toBe(false)
+    a.lock.set(PIN)
+    enable(a)
+    expect(await a.migrate.run(() => {})).toEqual([])
+    a = await boot()
+    expect(a.vault.openPin(PIN)).toBe(true)
+    expect(a.store.defaultProject().name).toBe('Общий')
+  })
+
   it('подмена и обрезка файла видны, чужой ключ не подходит', async () => {
     const a = await fill()
     enable(a)

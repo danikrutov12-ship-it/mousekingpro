@@ -15,6 +15,8 @@ __pycache__/
 secrets.json
 .DS_Store
 desktop/shots/
+desktop/vault-test/
+desktop/vault-*.err
 
 # воркфлоу владельца для лаборатории — чужие файлы, готовятся worker/comfylab/prepare_workflows.py
 worker/comfylab/workflows/

@@ -84,6 +84,39 @@ jobs:
           test $(ls shots/*.png | wc -l) -ge 4
           cat shots/facetest.txt; grep -q '^ok' shots/facetest.txt
 
+      # установщик с выбором папки: ставим в нестандартную, запускаем оттуда и проверяем шифрование
+      - name: Установщик и шифрование (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = 'C:\Мои программы\Mouse King'
+          $setup = (Get-ChildItem dist\*Setup*.exe | Select-Object -First 1).FullName
+          Start-Process -FilePath $setup -ArgumentList "/S /D=$dir" -Wait
+          $exe = "$dir\mouse-king-pro.exe"
+          if (-not (Test-Path $exe)) { Get-ChildItem 'C:\Мои программы' -Recurse -Depth 2; throw 'установщик не поставил программу в выбранную папку' }
+          Get-Process mouse-king-pro -ErrorAction SilentlyContinue | Stop-Process -Force
+          node test/make-vault-scripts.mjs vault-test
+          $env:VA_SHOT = "$PWD\shots"
+          foreach ($i in 1, 2) {
+            $env:VA_SCRIPT = "$PWD\vault-test\$i.json"
+            $p = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput "vault-$i.log" -RedirectStandardError "vault-$i.err"
+            if (-not $p.WaitForExit(150000)) { $p.Kill(); Get-Content "vault-$i.log"; throw "проход $i не завершился" }
+            Get-Content "vault-$i.log" -Encoding utf8
+          }
+          if (-not (Select-String -Path vault-2.log -Pattern 'VAULT-OK' -Quiet)) { throw 'шифрование не прошло проверку' }
+          Get-ChildItem "$env:APPDATA\Mouse King Pro\media" -Recurse -File | Select-Object FullName
+          if (Test-Path "$HOME\MouseKingPro\Общий\generated") { throw 'папка с фото осталась на виду' }
+
+      - name: Шифрование (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          node test/make-vault-scripts.mjs vault-test
+          for i in 1 2; do
+            VA_SHOT=$PWD/shots VA_SCRIPT=$PWD/vault-test/$i.json timeout 150 \
+              dist/linux-unpacked/mouse-king-pro --no-sandbox --ozone-platform=headless --disable-gpu | tee vault-$i.log || true
+          done
+          grep -q VAULT-OK vault-2.log
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

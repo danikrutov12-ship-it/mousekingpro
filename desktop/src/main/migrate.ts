@@ -13,6 +13,7 @@ import * as vault from './vault'
 
 const OLD = join(APP_DIR, 'before-encryption')
 const PLAN = join(OLD, 'plan.json')
+const SETTINGS = join(APP_DIR, 'settings.json') // у нового пользователя его ещё нет
 interface Entry { src: string; dst: string; old: string }
 type Progress = (done: number, total: number) => void
 const tick = () => new Promise((r) => setImmediate(r))
@@ -37,12 +38,17 @@ export function checkSpace() {
 export function plan() {
   if (existsSync(OLD)) throw new Error('Сначала удалите незашифрованные копии прошлого раза')
   mkdirSync(OLD, { recursive: true, mode: 0o700 })
-  const entry = (src: string, dst: string, i: number): Entry => ({ src, dst, old: join(OLD, 'files', `${String(i).padStart(5, '0')}-${basename(src)}`) })
-  const media = [...vault.mediaFiles(), ...vault.looseMedia()].map((p) => [p, vault.hiddenPath(p)])
-  const list = [...media, ...vault.appFiles().map((p) => [p, p])].map(([s, d], i) => entry(s, d, i))
-  writeFileSync(PLAN, JSON.stringify(list), { mode: 0o600, flush: true })
-  // в настройках лежат промпты и инструкции — их тоже сохраняем как было
-  copyFileSync(join(APP_DIR, 'settings.json'), join(OLD, 'settings.json'))
+  try {
+    const entry = (src: string, dst: string, i: number): Entry => ({ src, dst, old: join(OLD, 'files', `${String(i).padStart(5, '0')}-${basename(src)}`) })
+    const media = [...vault.mediaFiles(), ...vault.looseMedia()].map((p) => [p, vault.hiddenPath(p)])
+    const list = [...media, ...vault.appFiles().map((p) => [p, p])].map(([s, d], i) => entry(s, d, i))
+    writeFileSync(PLAN, JSON.stringify(list), { mode: 0o600, flush: true })
+    // в настройках лежат промпты и инструкции — их тоже сохраняем как было
+    if (existsSync(SETTINGS)) copyFileSync(SETTINGS, join(OLD, 'settings.json'))
+  } catch (e) {
+    rmSync(OLD, { recursive: true, force: true }) // здесь только список: ни один файл ещё не тронут
+    throw e
+  }
 }
 
 /** Пути к переименованным фото внутри чатов, галереи и настроек. */
@@ -106,7 +112,7 @@ export async function run(progress: Progress): Promise<string[]> {
     if (i % 3 === 0 || i === list.length - 1) progress(i + 1, list.length)
     await tick()
   }
-  const s = JSON.parse(readFileSync(join(APP_DIR, 'settings.json'), 'utf-8'))
+  const s = existsSync(SETTINGS) ? JSON.parse(readFileSync(SETTINGS, 'utf-8')) : {}
   saveSettings(s.private ? {} : { ref_sets: repath(s.ref_sets || [], map) as any }) // сохранение само прячет личные поля
   // снимки папки для отката команд: могли попасть незашифрованные фото, создаются заново
   if (existsSync(join(APP_DIR, 'trees')) && !existsSync(join(OLD, 'trees'))) moveAway(join(APP_DIR, 'trees'), join(OLD, 'trees'))

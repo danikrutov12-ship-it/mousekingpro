@@ -1183,8 +1183,11 @@ export const TOOLS: Record<string, [ToolFn, ReturnType<typeof schema>]> = {
     'own browser: text and numbered interactive elements. Omit tab_id for the tab the user is looking at.', { tab_id: I }, [])],
   my_browser_screenshot: [firefoxScreenshot, schema('my_browser_screenshot', 'Screenshot of the visible part of a tab in the user\'s browser ' +
     '(the tab becomes active). You see it if your model supports images.', { tab_id: I }, [])],
-  my_browser_scroll: [(_c: ToolContext, a: { tab_id?: number; direction?: string }) => firefox.scroll(tabArg(a), a.direction === 'up' ? 'up' : 'down'),
-    schema('my_browser_scroll', 'Scroll a page in the user\'s browser.', { tab_id: I, direction: { type: 'string', enum: ['down', 'up'] } }, [])],
+  my_browser_scroll: [(_c: ToolContext, a: { tab_id?: number; direction?: string; index?: number; to?: boolean }) =>
+    firefox.scroll(tabArg(a), a.direction === 'up' ? 'up' : 'down', a.index == null || (a.index as unknown) === '' ? undefined : Number(a.index), !!a.to),
+    schema('my_browser_scroll', 'Scroll a page in the user\'s browser by about one screen. Works for pages where only a panel scrolls ' +
+      '(mail, chats, feeds). index: scroll the area containing that element; with to=true just bring that element into view. ' +
+      'Says when the end is reached.', { tab_id: I, direction: { type: 'string', enum: ['down', 'up'] }, index: I, to: B }, [])],
   my_browser_click: [firefoxClick, schema('my_browser_click', 'Click an element (number from my_browser_read) in the user\'s browser. Needs approval.',
     { tab_id: I, index: I, why: { ...S, description: 'Short reason, shown to the user' } }, ['index'])],
   my_browser_type: [firefoxType, schema('my_browser_type', 'Type into a field (number from my_browser_read) in the user\'s browser; submit=true presses Enter. Needs approval.',

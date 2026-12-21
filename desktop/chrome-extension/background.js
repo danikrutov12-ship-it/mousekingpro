@@ -3,6 +3,8 @@
 // фоновая часть — service worker, Chrome усыпляет его без работы, поэтому раз в 20 с шлём приложению «я тут».
 'use strict'
 
+importScripts('page.js') // не нужен здесь самой фоновой части, но так Chrome проверит его при загрузке расширения
+
 const URL_WS = 'ws://127.0.0.1:47613'
 let ws = null
 let token = null
@@ -99,85 +101,28 @@ async function tabOf(tabId) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /** Дождаться загрузки вкладки (до 15 с) и ещё немного — на скрипты страницы. */
-async function settle(tabId, extra = 800) {
+async function settle(tabId, extra = 800, opening = false) {
   await sleep(300)
   const until = Date.now() + 15000
   while (Date.now() < until) {
     const t = await chrome.tabs.get(tabId).catch(() => null)
-    if (!t || t.status === 'complete') break
+    // новая вкладка сначала «готова» с пустой страницей — ждём, пока начнётся загрузка нужного адреса
+    if (!t || (t.status === 'complete' && !(opening && (t.url === 'about:blank' || t.url === '')))) break
     await sleep(200)
   }
   await sleep(extra)
 }
 
-async function run(tabId, func, args = []) {
-  const [r] = await chrome.scripting.executeScript({ target: { tabId }, func, args })
+/** Команда внутри страницы: сначала page.js (там снимок, клик, печать, прокрутка и курсор), затем вызов по имени. */
+async function run(tabId, name, args = []) {
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['page.js'] })
+  const [r] = await chrome.scripting.executeScript({ target: { tabId }, func: (n, a) => self[n](...a), args: [name, args] })
   if (r && r.error) throw new Error(String(r.error.message || r.error))
   return r ? r.result : undefined
 }
 
-// Функции ниже выполняются внутри страницы — им доступно только то, что передано в args.
-
-/** Нумеруем видимые интерактивные элементы и собираем текст (как браузер агента в приложении). */
-function SNAPSHOT() {
-  const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el)
-    return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && r.bottom > 0 && r.top < innerHeight * 3 }
-  const sel = 'a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[contenteditable=true],[onclick]'
-  document.querySelectorAll('[data-va]').forEach((e) => e.removeAttribute('data-va'))
-  const items = []
-  let n = 0
-  for (const el of document.querySelectorAll(sel)) {
-    if (!vis(el) || n >= 150) continue
-    n++
-    el.setAttribute('data-va', n)
-    const tag = el.tagName.toLowerCase()
-    const type = el.getAttribute('type') || el.getAttribute('role') || ''
-    const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || el.getAttribute('href') || '').replace(/\s+/g, ' ').trim().slice(0, 80)
-    items.push('[' + n + '] ' + tag + (type ? '(' + type + ')' : '') + ' ' + JSON.stringify(label))
-  }
-  const text = (document.body ? document.body.innerText : '').replace(/\n{3,}/g, '\n\n').slice(0, 12000)
-  return { title: document.title, url: location.href, items, text, scroll: Math.round(scrollY), height: document.body ? document.body.scrollHeight : 0 }
-}
-
-function CLICK(i) {
-  const el = document.querySelector('[data-va="' + Number(i) + '"]')
-  if (!el) return false
-  el.scrollIntoView({ block: 'center' })
-  el.focus()
-  el.click()
-  return true
-}
-
-function TYPE(i, text, submit) {
-  const el = document.querySelector('[data-va="' + Number(i) + '"]')
-  if (!el) return false
-  el.scrollIntoView({ block: 'center' })
-  el.focus()
-  if (el.isContentEditable) {
-    el.textContent = text
-    el.dispatchEvent(new InputEvent('input', { bubbles: true }))
-  } else if ('value' in el) {
-    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype
-    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text)
-    el.dispatchEvent(new Event('input', { bubbles: true }))
-    el.dispatchEvent(new Event('change', { bubbles: true }))
-  }
-  if (submit) {
-    const o = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }
-    const go = el.dispatchEvent(new KeyboardEvent('keydown', o))
-    el.dispatchEvent(new KeyboardEvent('keypress', o))
-    el.dispatchEvent(new KeyboardEvent('keyup', o))
-    if (go && el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit()
-  }
-  return true
-}
-
-function SCROLL(up) {
-  scrollBy(0, (up ? -1 : 1) * innerHeight * 0.85)
-}
-
 async function snapshot(tabId) {
-  const s = await run(tabId, SNAPSHOT)
+  const s = await run(tabId, 'mkpSnapshot')
   return { ...s, tabId }
 }
 
@@ -193,33 +138,33 @@ async function handle(cmd, a) {
       return snapshot((await tabOf(a.tabId)).id)
     case 'click': {
       const tab = await tabOf(a.tabId)
-      if (!(await run(tab.id, CLICK, [a.index]))) throw new Error(`Элемент [${a.index}] не найден — сначала обнови список чтением страницы`)
+      if (!(await run(tab.id, 'mkpClick', [a.index]))) throw new Error(`Элемент [${a.index}] не найден — сначала обнови список чтением страницы`)
       await settle(tab.id, 1000)
       return snapshot(tab.id)
     }
     case 'type': {
       const tab = await tabOf(a.tabId)
-      if (!(await run(tab.id, TYPE, [a.index, String(a.text), !!a.submit]))) throw new Error(`Поле [${a.index}] не найдено — сначала обнови список чтением страницы`)
+      if (!(await run(tab.id, 'mkpType', [a.index, String(a.text), !!a.submit]))) throw new Error(`Поле [${a.index}] не найдено — сначала обнови список чтением страницы`)
       await settle(tab.id, a.submit ? 1200 : 300)
       return snapshot(tab.id)
     }
     case 'scroll': {
       const tab = await tabOf(a.tabId)
-      await run(tab.id, SCROLL, [a.direction === 'up'])
-      await sleep(500)
-      return snapshot(tab.id)
+      const r = await run(tab.id, 'mkpScroll', [a.direction === 'up', a.index ?? null, !!a.to])
+      if (!r.ok) throw new Error(`Элемент [${a.index}] не найден — сначала обнови список чтением страницы`)
+      return { ...(await snapshot(tab.id)), moved: r.moved }
     }
     case 'back': {
       const tab = await tabOf(a.tabId)
       // переход, сделанный кликом расширения, Chrome считает «без участия человека» и кнопкой «Назад» пропускает —
       // тогда возвращаемся средствами самой страницы
-      await chrome.tabs.goBack(tab.id).catch(() => run(tab.id, () => history.back()))
+      await chrome.tabs.goBack(tab.id).catch(() => chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => history.back() }))
       await settle(tab.id)
       return snapshot(tab.id)
     }
     case 'open': {
       const tab = a.newTab ? await chrome.tabs.create({ url: a.url, active: true }) : await chrome.tabs.update((await tabOf()).id, { url: a.url })
-      await settle(tab.id)
+      await settle(tab.id, 800, true)
       return snapshot(tab.id)
     }
     case 'close':

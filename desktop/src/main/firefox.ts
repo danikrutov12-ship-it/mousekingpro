@@ -173,10 +173,11 @@ export const connected = () => !!client
 // ---------------------------------------------------------------- для инструментов агента
 
 interface Tab { id: number; windowId: number; active: boolean; title: string; url: string }
-interface Snap { title: string; url: string; items: string[]; text: string; scroll: number; height: number; tabId: number }
+interface Snap { title: string; url: string; items: string[]; text: string; scroll: number; height: number; view?: number; inner?: boolean; tabId: number; moved?: boolean }
 
 const fmt = (s: Snap, withText = true) =>
-  `Вкладка ${s.tabId}: ${s.title}\nURL: ${s.url}\nПрокрутка: ${s.scroll} из ${s.height}px\n\n` +
+  `Вкладка ${s.tabId}: ${s.title}\nURL: ${s.url}\nПрокрутка${s.inner ? ' (прокручивается блок внутри страницы)' : ''}: ${s.scroll} из ${s.height}px` +
+  (s.moved === false ? ' — дальше прокручивать некуда' : '') + '\n\n' +
   `Элементы (номер — для my_browser_click / my_browser_type):\n${s.items.join('\n') || '(нет)'}` +
   (withText ? `\n\nТекст страницы:\n${s.text}` : '')
 
@@ -191,7 +192,8 @@ export const read = async (tabId?: number) => fmt(await call<Snap>('read', { tab
 export const click = async (tabId: number | undefined, index: number) => fmt(await call<Snap>('click', { tabId, index }), false)
 export const type = async (tabId: number | undefined, index: number, text: string, submit: boolean) =>
   fmt(await call<Snap>('type', { tabId, index, text, submit }), false)
-export const scroll = async (tabId: number | undefined, direction: 'up' | 'down') => fmt(await call<Snap>('scroll', { tabId, direction }))
+export const scroll = async (tabId: number | undefined, direction: 'up' | 'down', index?: number, to?: boolean) =>
+  fmt(await call<Snap>('scroll', { tabId, direction, index, to }))
 export const back = async (tabId?: number) => fmt(await call<Snap>('back', { tabId }))
 export const open = async (url: string, newTab: boolean) => fmt(await call<Snap>('open', { url: /^[a-z]+:/i.test(url) ? url : 'https://' + url, newTab }, 45_000))
 export const close = async (tabId: number) => (await call('close', { tabId }), `Вкладка ${tabId} закрыта`)

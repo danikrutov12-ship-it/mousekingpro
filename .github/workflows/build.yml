@@ -51,6 +51,11 @@ jobs:
           echo "$CHROME_BIN"
           CHROME_BIN="$CHROME_BIN" npx vitest run --config test/e2e.config.ts
 
+      # то же для Firefox (исходники расширения; подписанный .xpi собирается firefox-sign.sh)
+      - name: Расширение для Firefox
+        if: runner.os == 'Linux'
+        run: FIREFOX_BIN="$(command -v firefox)" npx vitest run --config test/e2e.config.ts
+
       - name: Тесты сервера аккаунтов
         run: node --test ../server/test/server.test.mjs
 

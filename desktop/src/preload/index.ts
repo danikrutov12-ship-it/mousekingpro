@@ -89,7 +89,7 @@ const api: Api = {
   mcp: { status: call('mcp:status'), test: call('mcp:test') } as Api['mcp'],
   git: { info: call('git:info'), init: call('git:init'), merge: call('git:merge'), push: call('git:push') } as Api['git'],
   firefox: {
-    status: call('firefox:status'), pair: call('firefox:pair'), unpair: call('firefox:unpair'), install: call('firefox:install'),
+    status: call('firefox:status'), pair: call('firefox:pair'), unpair: call('firefox:unpair'), install: call('firefox:install'), chrome: call('firefox:chrome'),
     onChange: (cb: (s: any) => void) => {
       const fn = (_e: unknown, s: any) => cb(s)
       ipcRenderer.on('firefox:changed', fn)

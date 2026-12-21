@@ -43,6 +43,14 @@ jobs:
       - name: Тесты
         run: npm test
 
+      # расширение для Chrome в настоящем браузере (Chrome for Testing: обычный Chrome не загружает расширения из папки по флагу)
+      - name: Расширение для Chrome
+        shell: bash
+        run: |
+          CHROME_BIN="$(npx -y @puppeteer/browsers@2 install chrome@stable --path "$RUNNER_TEMP/cft" --format '{{path}}' | tail -1)"
+          echo "$CHROME_BIN"
+          CHROME_BIN="$CHROME_BIN" npx vitest run --config test/e2e.config.ts
+
       - name: Тесты сервера аккаунтов
         run: node --test ../server/test/server.test.mjs
 
@@ -93,6 +101,7 @@ jobs:
           $setup = (Get-ChildItem dist\*Setup*.exe | Select-Object -First 1).FullName
           Start-Process -FilePath $setup -ArgumentList "/S /D=$dir" -Wait
           $exe = "$dir\mouse-king-pro.exe"
+          if (-not (Test-Path "$dir\resources\chrome-extension\manifest.json")) { throw 'в программе нет расширения для Chrome' }
           if (-not (Test-Path $exe)) { Get-ChildItem 'C:\Мои программы' -Recurse -Depth 2; throw 'установщик не поставил программу в выбранную папку' }
           Get-Process mouse-king-pro -ErrorAction SilentlyContinue | Stop-Process -Force
           node test/make-vault-scripts.mjs vault-test
@@ -110,6 +119,7 @@ jobs:
       - name: Шифрование (Linux)
         if: runner.os == 'Linux'
         run: |
+          test -f dist/linux-unpacked/resources/chrome-extension/manifest.json
           node test/make-vault-scripts.mjs vault-test
           for i in 1 2; do
             VA_SHOT=$PWD/shots VA_SCRIPT=$PWD/vault-test/$i.json timeout 150 \

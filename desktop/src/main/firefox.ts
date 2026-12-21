@@ -1,5 +1,6 @@
-// Связь с Firefox пользователя через расширение «Mouse King Pro — Браузер» (desktop/firefox-extension).
-// Приложение слушает WebSocket только на 127.0.0.1; подключаться может лишь расширение (Origin moz-extension://)
+// Связь с браузером пользователя через расширение «Mouse King Pro — Браузер»: desktop/firefox-extension (Firefox) и
+// desktop/chrome-extension (Chrome, Edge, Brave, Яндекс). Приложение слушает WebSocket только на 127.0.0.1; подключаться
+// может лишь наше расширение (Origin moz-extension:// или chrome-extension:// с нашим постоянным id)
 // с токеном, выданным при сопряжении: пользователь нажимает «Подключить» в настройках, и в течение 2 минут
 // первое обратившееся расширение получает токен. Сайты и чужие программы без токена ничего сделать не могут.
 import { randomBytes, timingSafeEqual } from 'node:crypto'
@@ -13,6 +14,8 @@ import type { FirefoxStatus } from '@shared/types'
 import * as secrets from './secrets'
 
 export const PORT = 47613
+/** id расширения для Chrome — из открытого ключа в chrome-extension/manifest.json */
+export const CHROME_ID = 'mifdcmojfpdaplfnjkhdbgjkidhengfo'
 const SECRET = 'app:firefox'
 const SHOTS = join(APP_DIR, 'browser')
 
@@ -74,8 +77,8 @@ export function start(listener: () => void) {
   })
   wss = new WebSocketServer({
     server, maxPayload: 32 * 1024 * 1024,
-    // только расширение Firefox: страницы сайтов приходят с Origin http(s)://, их не пускаем
-    verifyClient: ({ origin }: { origin?: string }) => !!origin && origin.startsWith('moz-extension://'),
+    // только наши расширения: страницы сайтов приходят с Origin http(s)://, чужие расширения — с другим id
+    verifyClient: ({ origin }: { origin?: string }) => !!origin && (origin.startsWith('moz-extension://') || origin === `chrome-extension://${CHROME_ID}`),
   })
   wss.on('connection', (ws) => {
     let authed = false
@@ -89,7 +92,8 @@ export function start(listener: () => void) {
       }
       if (!authed) {
         if (msg.type !== 'hello') return ws.close(4003, 'hello expected')
-        const info = `Firefox ${String(msg.browser || '').slice(0, 40)} · расширение ${String(msg.version || '').slice(0, 20)}`
+        const name = msg.kind === 'chrome' ? String(msg.browser || 'Chrome').slice(0, 40) : `Firefox ${String(msg.browser || '').slice(0, 40)}`
+        const info = `${name} · расширение ${String(msg.version || '').slice(0, 20)}`
         if (known(msg.token)) {
           authed = true
           clearTimeout(hello)
@@ -122,7 +126,7 @@ export function start(listener: () => void) {
         clientInfo = ''
         for (const [id, w] of waiting) {
           clearTimeout(w.timer)
-          w.reject(new Error('Firefox отключился'))
+          w.reject(new Error('Браузер отключился'))
           waiting.delete(id)
         }
         onChange()
@@ -146,8 +150,8 @@ export function stop() {
   server = wss = client = null
 }
 
-export const NOT_CONNECTED = 'Firefox не подключён. Пользователю нужно открыть Firefox с расширением «Mouse King Pro — Браузер» ' +
-  '(Настройки → Firefox в приложении). Без него используй свой браузер: browser_open.'
+export const NOT_CONNECTED = 'Браузер пользователя не подключён. Пользователю нужно открыть Firefox или Chrome с расширением «Mouse King Pro — Браузер» ' +
+  '(Настройки → Браузер в приложении). Без него используй свой браузер: browser_open.'
 
 /** Команда расширению; ответ — то, что вернул background.js. */
 export function call<T = any>(cmd: string, args: Record<string, unknown> = {}, timeout = 30_000): Promise<T> {
@@ -157,7 +161,7 @@ export function call<T = any>(cmd: string, args: Record<string, unknown> = {}, t
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       waiting.delete(id)
-      reject(new Error('Firefox не ответил вовремя'))
+      reject(new Error('Браузер не ответил вовремя'))
     }, timeout)
     waiting.set(id, { resolve, reject, timer })
     ws.send(JSON.stringify({ id, cmd, args }))
@@ -173,7 +177,7 @@ interface Snap { title: string; url: string; items: string[]; text: string; scro
 
 const fmt = (s: Snap, withText = true) =>
   `Вкладка ${s.tabId}: ${s.title}\nURL: ${s.url}\nПрокрутка: ${s.scroll} из ${s.height}px\n\n` +
-  `Элементы (номер — для firefox_click / firefox_type):\n${s.items.join('\n') || '(нет)'}` +
+  `Элементы (номер — для my_browser_click / my_browser_type):\n${s.items.join('\n') || '(нет)'}` +
   (withText ? `\n\nТекст страницы:\n${s.text}` : '')
 
 export async function tabs(): Promise<string> {
@@ -196,9 +200,9 @@ export const close = async (tabId: number) => (await call('close', { tabId }), `
 export async function screenshot(tabId?: number): Promise<string> {
   const r = await call<{ dataUrl: string }>('screenshot', { tabId })
   const m = /^data:image\/(png|jpeg);base64,(.+)$/.exec(r.dataUrl || '')
-  if (!m) throw new Error('Firefox не прислал снимок')
+  if (!m) throw new Error('Браузер не прислал снимок')
   mkdirSync(SHOTS, { recursive: true })
-  const file = join(SHOTS, `firefox-${Date.now()}.${m[1] === 'png' ? 'png' : 'jpg'}`)
+  const file = join(SHOTS, `my-browser-${Date.now()}.${m[1] === 'png' ? 'png' : 'jpg'}`)
   vault.write(file, Buffer.from(m[2], 'base64'))
   return file
 }

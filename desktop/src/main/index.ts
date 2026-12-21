@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createTwoFilesPatch } from 'diff'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -478,6 +478,51 @@ function installFirefoxExtension(): string {
   }
   shell.showItemInFolder(dest)
   return 'revealed'
+}
+
+/** Расширение для Chrome (и Edge, Brave, Яндекса): вне магазина его ставят из папки («Загрузить распакованное»).
+ *  Кладём копию туда, где её легко найти и где она не исчезнет (не внутрь AppImage), путь — в буфер обмена. */
+const CHROME_EXT = () => join(app.getPath('documents'), 'Mouse King Pro', 'Расширение для Chrome')
+function chromeSource() {
+  return app.isPackaged ? join(process.resourcesPath, 'chrome-extension') : resolve(__dirname, '../../chrome-extension')
+}
+/** Новая версия программы — новая копия расширения (браузер подхватит её при следующем запуске). */
+function refreshChromeExtension() {
+  const dest = CHROME_EXT()
+  const version = (dir: string) => {
+    try {
+      return JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf-8')).version
+    } catch {
+      return null
+    }
+  }
+  if (existsSync(dest) && version(dest) !== version(chromeSource())) cpSync(chromeSource(), dest, { recursive: true })
+}
+function installChromeExtension(): { folder: string; opened: string | null } {
+  const src = chromeSource()
+  if (!existsSync(join(src, 'manifest.json'))) throw new Error('Расширение не найдено в программе — обновите Mouse King Pro')
+  const dest = CHROME_EXT()
+  mkdirSync(dest, { recursive: true })
+  cpSync(src, dest, { recursive: true })
+  clipboard.writeText(dest)
+  const local = process.env.LOCALAPPDATA || ''
+  const pf = [process.env.ProgramFiles || 'C:\\Program Files', process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', local]
+  const browsers: [string, string[]][] = isWin
+    ? [['Chrome', pf.map((p) => join(p, 'Google', 'Chrome', 'Application', 'chrome.exe'))],
+        ['Edge', pf.map((p) => join(p, 'Microsoft', 'Edge', 'Application', 'msedge.exe'))],
+        ['Brave', pf.map((p) => join(p, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'))],
+        ['Яндекс Браузер', [join(local, 'Yandex', 'YandexBrowser', 'Application', 'browser.exe')]]]
+    : [['Chrome', ['google-chrome', 'google-chrome-stable']], ['Chromium', ['chromium', 'chromium-browser']], ['Brave', ['brave-browser']],
+        ['Edge', ['microsoft-edge', 'microsoft-edge-stable']], ['Яндекс Браузер', ['yandex-browser', 'yandex-browser-stable']]]
+  for (const [name, list] of browsers) {
+    const bin = list.find((b) => (isWin ? existsSync(b) : which(b)))
+    if (!bin) continue
+    const page = name === 'Edge' ? 'edge://extensions' : name === 'Яндекс Браузер' ? 'browser://extensions' : 'chrome://extensions'
+    spawn(bin, [page], { detached: true, stdio: 'ignore', windowsHide: false }).unref()
+    return { folder: dest, opened: name }
+  }
+  shell.openPath(dest)
+  return { folder: dest, opened: null }
 }
 
 /** Старые чаты хранили только имена вложений: находим фото в uploads проекта, чтобы показать их картинками. */
@@ -1162,6 +1207,7 @@ function handlers() {
   h('firefox:pair', () => firefox.pair())
   h('firefox:unpair', () => firefox.unpairAll())
   h('firefox:install', () => installFirefoxExtension())
+  h('firefox:chrome', () => installChromeExtension())
   h('runpod:spend', async () => {
     const key = secrets.get('app:runpod')
     if (!key) return null
@@ -1722,6 +1768,11 @@ app.whenReady().then(() => {
   createWindow()
   textModels()
   if (!lock.locked() || !vault.enabled()) services()
+  try {
+    refreshChromeExtension()
+  } catch {
+    // папка «Документы» недоступна — обновится при следующей установке
+  }
   if (!process.env.VA_SHOT || process.env.VA_FIREFOX) firefox.start(() => win && !win.isDestroyed() && win.webContents.send('firefox:changed', firefox.status()))
   // CI: проверка, что движок сравнения лиц (WebAssembly) запускается в собранной программе — результат в VA_SHOT/facetest.txt
   if (process.env.VA_SHOT && process.env.VA_FACETEST) {

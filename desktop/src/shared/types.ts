@@ -495,6 +495,8 @@ export interface Api {
     unpair(): Promise<void>
     /** открыть файл расширения в Firefox (установка); строка — что сделано, для подсказки */
     install(): Promise<string>
+    /** расширение для Chrome: копия в «Документах», путь в буфере обмена, страница расширений открыта, если браузер нашёлся */
+    chrome(): Promise<{ folder: string; opened: string | null }>
     onChange(cb: (s: FirefoxStatus) => void): () => void
   }
   runpod: {

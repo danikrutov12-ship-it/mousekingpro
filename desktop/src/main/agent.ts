@@ -109,7 +109,7 @@ Available tools:
 {tools}`
 
 /** Инструменты, которые приносят чужой текст. */
-const OUTSIDE = new Set(['read_file', 'run_command', 'fetch_url', 'web_search', 'browser_open', 'browser_read', 'firefox_read', 'ssh_run', 'query_data', 'describe_image'])
+const OUTSIDE = new Set(['read_file', 'run_command', 'fetch_url', 'web_search', 'browser_open', 'browser_read', 'my_browser_read', 'ssh_run', 'query_data', 'describe_image'])
 
 const KNOWLEDGE_BUDGET = 60_000
 /** После стольких «молчаливых» шагов подряд агенту напоминают ответить пользователю. */
@@ -527,9 +527,9 @@ export class AgentRun {
     // набор инструментов: помощникам — без помощников, плана и памяти; подключения MCP — всем
     const depth = this.opts.depth || 0
     const drop = new Set([...(this.opts.memory ? [] : ['remember']), ...(depth > 0 ? ['delegate', 'remember', 'update_plan'] : [])])
-    // инструменты Firefox пользователя — только когда расширение подключено
+    // инструменты браузера пользователя — только когда расширение подключено
     const ff = firefox.connected()
-    this.schemas = tools.SCHEMAS.filter((s) => !drop.has(s.function.name) && (ff || !s.function.name.startsWith('firefox_')))
+    this.schemas = tools.SCHEMAS.filter((s) => !drop.has(s.function.name) && (ff || !s.function.name.startsWith('my_browser_')))
     if ((this.settings.mcp_servers || []).some((s) => s.enabled)) {
       this.hooks.status('Подключаю MCP…')
       const { schemas, route } = await mcp.toolSchemas(this.settings.mcp_servers)

@@ -52,7 +52,7 @@ desktop/src/
 | `secrets.ts` | секреты через `safeStorage` (ключи RunPod/S3, пароли серверов, токены) |
 | `attachments.ts` | вложения: копия в папку проекта (`uploads/`), архивы, текст для модели |
 | `browser.ts` | скрытое окно Chromium агента со своим профилем |
-| `firefox.ts` | связь с Firefox пользователя через расширение (`desktop/firefox-extension`, подпись — `firefox-sign.sh`) |
+| `firefox.ts` | связь с браузером пользователя через расширение: `desktop/firefox-extension` (подпись — `firefox-sign.sh`) и `desktop/chrome-extension` (Chrome, Edge, Brave, Яндекс; ставится «Загрузить распакованное» из «Документы → Mouse King Pro», постоянный id — из ключа в manifest.json). Инструменты агента — `my_browser_*` (старые `firefox_*` в чатах работают). Проверка в настоящем Chrome — `test/chrome.e2e.test.ts` |
 | `git.ts` | ветка на чат, коммит после ответа, слияние/PR (настройка `git_auto`) |
 | `jobs.ts` | фоновые долгие команды (деплой, сервер) |
 | `terminal.ts` | встроенный терминал через утилиту `script` (без нативных модулей) |

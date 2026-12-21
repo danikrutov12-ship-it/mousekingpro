@@ -74,6 +74,10 @@
     ],
     "extraResources": [
       {
+        "from": "chrome-extension",
+        "to": "chrome-extension"
+      },
+      {
         "from": "build",
         "to": ".",
         "filter": [

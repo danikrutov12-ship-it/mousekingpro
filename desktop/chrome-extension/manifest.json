@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Mouse King Pro — Браузер",
+  "version": "1.0.0",
+  "description": "Даёт ИИ-агенту Mouse King Pro на этом компьютере смотреть открытые вкладки и, с вашего подтверждения, действовать в них.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu9+eBttCQcE2hY9rQ7bVVFKCgLZOBg0xOhThQRa3orjQIqHSzImCKsUPQpxjS4hoxGd9aCv2RG2KZSP+IDI9+YLZ/DhWt6z+49dbyapr777JJ1ZOxHJoIO3h01QAxg+mdi4qwfeF2etFDoTJ4yYaw1aGFz2ZqtyiA8iIOZiQyAu3HMTlo98gXX5s/cBRewEDL5JURGbpz2xHBdX6SiTYSLYtqiPWjjhMrmp7e+MOkWEo8EQ5p/f8DXlU4GH5hpvvMtpHzUZdRAHnRYzsDLRAO2WjZmfe9ED1EJnB2Xu3PEtKa3JWrJtTgo8XgrUsn4VxtCj1s6u1umkgt+YTqAM4PwIDAQAB",
+  "minimum_chrome_version": "116",
+  "icons": { "16": "icon-16.png", "32": "icon-32.png", "48": "icon-48.png", "96": "icon-96.png" },
+  "permissions": ["tabs", "storage", "scripting", "alarms"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": {
+    "default_title": "Mouse King Pro",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icon-16.png", "32": "icon-32.png" }
+  }
+}

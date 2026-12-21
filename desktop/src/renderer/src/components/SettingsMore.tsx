@@ -496,6 +496,8 @@ export function RunpodTab({ settings }: { settings: Settings }) {
 export function FirefoxTab() {
   const [st, setSt] = useState<FirefoxStatus | null>(null)
   const [now, setNow] = useState(Date.now())
+  const [which, setWhich] = useState<'chrome' | 'firefox'>('chrome')
+  const [folder, setFolder] = useState('')
   useEffect(() => {
     api.firefox.status().then(setSt)
     const off = api.firefox.onChange(setSt)
@@ -506,7 +508,7 @@ export function FirefoxTab() {
     }
   }, [])
   const left = st?.pairingUntil ? Math.max(0, Math.round((st.pairingUntil - now) / 1000)) : 0
-  const install = async () => {
+  const installFirefox = async () => {
     try {
       const r = await api.firefox.install()
       toast(r === 'opened' ? 'Firefox предложит добавить расширение — нажмите «Добавить»' : 'Перетащите файл mouse-king-pro-firefox.xpi в окно Firefox', 'ok')
@@ -514,66 +516,88 @@ export function FirefoxTab() {
       toast(errText(e), 'error')
     }
   }
+  const installChrome = async () => {
+    try {
+      const r = await api.firefox.chrome()
+      setFolder(r.folder)
+      toast(r.opened ? `${r.opened}: открыта страница расширений, путь к папке скопирован` : 'Путь к папке скопирован; откройте в браузере chrome://extensions', 'ok')
+    } catch (e) {
+      toast(errText(e), 'error')
+    }
+  }
   return (
     <>
-      <h3>Firefox</h3>
+      <h3>Ваш браузер</h3>
       <div className="hint" style={{ marginBottom: 14, fontSize: 13, color: 'var(--text-2)' }}>
-        Агент сможет смотреть ваш Firefox: список вкладок, текст открытой страницы и снимок экрана — с вашими входами на сайты.
+        Агент сможет смотреть ваш браузер: список вкладок, текст открытой страницы и снимок экрана — с вашими входами на сайты.
         Нажать, ввести текст, открыть или закрыть вкладку он может только после вашего подтверждения.
       </div>
       <div className="toggle-row">
         <div className="t">
-          <b>{st?.connected ? '✓ Firefox подключён' : st?.error ? 'Связь недоступна' : 'Firefox не подключён'}</b>
-          <span>{st?.connected ? st.browser : st?.error || (st?.paired ? 'Откройте Firefox с расширением — подключится само.' : 'Сделайте шаги 1 и 2 ниже.')}</span>
+          <b>{st?.connected ? '✓ Браузер подключён' : st?.error ? 'Связь недоступна' : 'Браузер не подключён'}</b>
+          <span>{st?.connected ? st.browser : st?.error || (st?.paired ? 'Откройте браузер с расширением — подключится само.' : 'Сделайте шаги 1 и 2 ниже.')}</span>
         </div>
       </div>
 
       <div className="field">
         <label>Шаг 1. Установите расширение «Mouse King Pro — Браузер»</label>
-        <button className="btn" onClick={install}><Plug size={14} />Установить в Firefox</button>
-        <ol className="ff-steps">
-          <li>Откроется Firefox и спросит «Добавить Mouse King Pro — Браузер?» — нажмите <b>«Добавить»</b>.</li>
-          <li>Если Firefox спросит, разрешить ли работу в приватных окнах, — как вам удобнее, это не обязательно.</li>
-          <li>Если Firefox не открылся сам: файл <code>mouse-king-pro-firefox.xpi</code> лежит в папке «Загрузки» — перетащите его в окно
-            Firefox или откройте Firefox → меню ☰ → «Дополнения и темы» → ⚙ → «Установить дополнение из файла».</li>
-          <li>Ставится один раз — дальше Firefox сам запускает расширение.</li>
-        </ol>
+        <div className="seg" style={{ marginBottom: 10 }}>
+          <button className={which === 'chrome' ? 'on' : ''} onClick={() => setWhich('chrome')}>Chrome, Edge, Brave, Яндекс</button>
+          <button className={which === 'firefox' ? 'on' : ''} onClick={() => setWhich('firefox')}>Firefox</button>
+        </div>
+        {which === 'chrome' ? <>
+          <button className="btn" onClick={installChrome}><Plug size={14} />Подготовить расширение</button>
+          <ol className="ff-steps">
+            <li>Программа положит расширение в папку {folder ? <code className="selectable">{folder}</code> : <>«Документы → Mouse King Pro → Расширение для Chrome»</>}, скопирует путь к ней и откроет страницу расширений браузера.
+              Если не открылась — введите в адресной строке <code>chrome://extensions</code> (в Edge — <code>edge://extensions</code>).</li>
+            <li>Включите переключатель <b>«Режим разработчика»</b> (справа вверху; в Edge — слева внизу).</li>
+            <li>Нажмите <b>«Загрузить распакованное»</b> и выберите эту папку: путь уже в буфере — вставьте его в строку адреса окна выбора (Ctrl+V) и нажмите «Выбрать папку».</li>
+            <li>Ставится один раз. Расширение не из магазина Chrome, поэтому браузер иногда напоминает, что включён режим разработчика, — это нормально.</li>
+          </ol>
+        </> : <>
+          <button className="btn" onClick={installFirefox}><Plug size={14} />Установить в Firefox</button>
+          <ol className="ff-steps">
+            <li>Откроется Firefox и спросит «Добавить Mouse King Pro — Браузер?» — нажмите <b>«Добавить»</b>.</li>
+            <li>Если Firefox не открылся сам: файл <code>mouse-king-pro-firefox.xpi</code> лежит в папке «Загрузки» — перетащите его в окно
+              Firefox или откройте меню ☰ → «Дополнения и темы» → ⚙ → «Установить дополнение из файла».</li>
+            <li>Ставится один раз — дальше Firefox сам запускает расширение.</li>
+          </ol>
+        </>}
       </div>
 
       <div className="field">
         <label>Шаг 2. Подключите</label>
         <div className="row-end" style={{ justifyContent: 'flex-start', gap: 8 }}>
           <button className="btn primary" disabled={!!left || st?.connected} onClick={() => api.firefox.pair()}>
-            {left ? <Loader2 size={14} className="spin" /> : <CheckCircle2 size={14} />}{left ? `Жду Firefox… ${left} с` : 'Подключить'}
+            {left ? <Loader2 size={14} className="spin" /> : <CheckCircle2 size={14} />}{left ? `Жду браузер… ${left} с` : 'Подключить'}
           </button>
           {!!st?.paired && (
-            <button className="btn ghost danger" onClick={() => api.firefox.unpair()}><Trash2 size={14} />Отключить Firefox</button>
+            <button className="btn ghost danger" onClick={() => api.firefox.unpair()}><Trash2 size={14} />Отключить браузеры</button>
           )}
         </div>
         <ol className="ff-steps">
-          <li>Нажмите «Подключить», пока Firefox открыт, — в течение 2 минут расширение само получит доступ, и здесь появится «✓ Firefox подключён».</li>
-          <li>Делается один раз: дальше Firefox и Mouse King Pro находят друг друга сами при каждом запуске.</li>
+          <li>Нажмите «Подключить», пока браузер открыт, — в течение 2 минут расширение само получит доступ, и здесь появится «✓ Браузер подключён».</li>
+          <li>Делается один раз для каждого браузера: дальше он и Mouse King Pro находят друг друга сами при каждом запуске.</li>
         </ol>
       </div>
 
       <div className="field">
         <label>Шаг 3. Просите агента в чате</label>
         <ul className="ff-steps">
-          <li>«Прочитай страницу, которая открыта у меня в Firefox, и перескажи главное»</li>
+          <li>«Прочитай страницу, которая открыта у меня в браузере, и перескажи главное»</li>
           <li>«Посмотри мои вкладки и сравни цены на этот товар»</li>
           <li>«Сделай снимок открытой вкладки — что не так с вёрсткой?»</li>
           <li>«Заполни форму на открытой странице: имя Иван, телефон…» — каждое нажатие и ввод агент сначала покажет вам</li>
         </ul>
-        <div className="hint">Говорите «мой браузер», «открытая страница», «у меня в Firefox» — так агент поймёт, что нужен ваш Firefox, а не его собственный браузер.</div>
+        <div className="hint">Говорите «мой браузер», «открытая страница» — так агент поймёт, что нужен ваш браузер, а не его собственный.</div>
       </div>
 
       <div className="field">
-        <label>Значок расширения в панели Firefox</label>
+        <label>Значок расширения в панели браузера</label>
         <ul className="ff-steps">
           <li>Корона без пометок — подключено, всё работает.</li>
           <li>Корона с <b>«!»</b> — Mouse King Pro не запущен. Запустите программу, связь восстановится сама.</li>
           <li>Корона с <b>«?»</b> — расширение ещё не подключено: нажмите «Подключить» выше.</li>
-          <li>Нажмите на значок — расширение покажет своё состояние и что сделать.</li>
         </ul>
       </div>
 
@@ -581,11 +605,11 @@ export function FirefoxTab() {
         <label>Важно знать</label>
         <ul className="ff-steps">
           <li>Без вопроса агент только смотрит. Клики, ввод текста, открытие и закрытие вкладок — каждый раз с вашим подтверждением.</li>
-          <li>Работает, пока открыты и Firefox, и Mouse King Pro. Связь идёт только внутри этого компьютера.</li>
-          <li>Служебные страницы (about:, настройки Firefox, магазин дополнений) Firefox расширениям читать не даёт.</li>
+          <li>Работает, пока открыты и браузер, и Mouse King Pro. Связь идёт только внутри этого компьютера.</li>
+          <li>Служебные страницы (chrome://, about:, магазины расширений) браузеры расширениям читать не дают.</li>
           <li>Для снимка экрана нужная вкладка становится активной.</li>
-          <li>Подключено несколько профилей Firefox сразу — работает тот, что подключился последним.</li>
-          <li>«Отключить Firefox» забывает все подключения; чтобы вернуть — снова «Подключить». Удалить расширение: Firefox → «Дополнения и темы».</li>
+          <li>Подключено несколько браузеров — агент работает с тем, что подключился последним.</li>
+          <li>«Отключить браузеры» забывает все подключения; чтобы вернуть — снова «Подключить».</li>
         </ul>
       </div>
     </>

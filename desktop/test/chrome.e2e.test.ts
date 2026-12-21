@@ -40,11 +40,17 @@ beforeAll(async () => {
     ...(process.getuid?.() === 0 || process.env.CI ? ['--no-sandbox'] : []), '--no-first-run', '--no-default-browser-check', '--window-size=1200,800', url], { stdio: 'ignore' })
   await until(() => ff.connected(), 40_000)
 }, 60_000)
-afterAll(() => {
+afterAll(async () => {
   chrome?.kill()
   ff.stop()
   page?.close()
-  rmSync(home, { recursive: true, force: true })
+  // Windows не даёт удалить папку, пока Chrome не закрылся до конца
+  await new Promise((r) => setTimeout(r, 2000))
+  try {
+    rmSync(home, { recursive: true, force: true })
+  } catch {
+    // временная папка — уберёт система
+  }
 })
 
 describe.skipIf(!process.env.CHROME_BIN)('расширение для Chrome', () => {

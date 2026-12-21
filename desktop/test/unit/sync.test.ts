@@ -205,6 +205,43 @@ describe('синхронизация', () => {
     expect(chatsOf(c2)).toContain('Про кота')
   })
 
+  it('сбой связи: повтор, застрявший файл не останавливает остальные', async () => {
+    const real = globalThis.fetch
+    let bad = 0
+    const a = await pc('friendC') // единственный, кто ещё в аккаунте после нового приглашения
+    a.sync.retry.waits = [10, 10]
+    const def = a.store.defaultProject()
+    for (const n of [1, 2, 3]) a.store.saveChat(def.id, { ...a.store.newChat(), id: `flaky${n}`, title: `Сбой ${n}`, messages: [{ role: 'user', content: 'x'.repeat(n * 1000) }] })
+    // самый большой чат всегда получает 504, остальные — по одному разу
+    const once = new Set<string>()
+    globalThis.fetch = (async (u: any, init: any) => {
+      if (init?.method === 'PUT') {
+        const size = init.body?.length || 0
+        if (size > 2500 || !once.has(String(u))) {
+          once.add(String(u))
+          bad++
+          return new Response('{}', { status: 504 })
+        }
+      }
+      return real(u, init)
+    }) as typeof fetch
+    try {
+      a.sync.start({ busy: () => false, changed: () => {}, status: () => {} })
+      await a.sync.now()
+      a.sync.stop()
+      expect(a.sync.getStatus().error).toMatch(/Не отправлено 1 файл: сбой связи/)
+      expect(bad).toBeGreaterThan(3)
+    } finally {
+      globalThis.fetch = real
+    }
+    await run(a)
+    const b = await fresh('friendE')
+    await b.account.login(url, 'anna', 'новый пароль анны')
+    await b.sync.enable('новый пароль анны')
+    await run(b)
+    expect(chatsOf(b)).toEqual(expect.arrayContaining(['Сбой 1', 'Сбой 2', 'Сбой 3']))
+  })
+
   it('смена пароля не ломает ключи; чужой аккаунт на том же компьютере не получает данные', async () => {
     const c = await pc('friendC')
     await c.account.password('новый пароль анны', 'третий пароль анны')

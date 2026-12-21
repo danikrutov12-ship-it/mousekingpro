@@ -66,21 +66,38 @@ export const getStatus = (): SyncStatus => {
 
 // ---------------------------------------------------------------- сеть
 
+/** Сбой в пути (VPN, мобильный интернет, перезапуск сервера): такой запрос стоит просто повторить. */
+export class Flaky extends Error {}
+const FLAKY = new Set([408, 429, 500, 502, 503, 504])
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+export const retry = { waits: [2000, 6000] } // в тестах — короче
+
 async function raw(method: string, path: string, body?: Buffer): Promise<Response> {
   const s = loadSettings()
   if (!s.account) throw new Error('Вы не вошли в аккаунт')
-  let r: Response
-  try {
-    r = await fetch(s.account.server + path, {
-      method, body: body ? new Uint8Array(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(900_000),
-      headers: { Authorization: `Bearer ${s.api_key}`, ...(body ? { 'Content-Type': 'application/octet-stream' } : {}) },
-    })
-  } catch {
-    throw new Error('Нет связи с сервером')
+  for (let i = 0; ; i++) {
+    let r: Response | null = null
+    try {
+      r = await fetch(s.account.server + path, {
+        method, body: body ? new Uint8Array(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(900_000),
+        headers: { Authorization: `Bearer ${s.api_key}`, ...(body ? { 'Content-Type': 'application/octet-stream' } : {}) },
+      })
+    } catch {
+      r = null
+    }
+    if (r && !FLAKY.has(r.status)) return r
+    if (i >= retry.waits.length) {
+      if (!r) throw new Flaky('Нет связи с сервером')
+      return r
+    }
+    await r?.arrayBuffer().catch(() => {})
+    await sleep(retry.waits[i])
   }
-  return r
 }
-const fail = async (r: Response) => new Error((await r.json().catch(() => null))?.error || `Сервер ответил ${r.status}`)
+async function fail(r: Response): Promise<Error> {
+  if (FLAKY.has(r.status)) return new Flaky(`Сбой связи с сервером (код ${r.status})`)
+  return new Error((await r.json().catch(() => null))?.error || `Сервер ответил ${r.status}`)
+}
 
 interface Remote {
   keys: { pub: string | null; priv: string | null; k_user: string | null; k_restore: string | null; escrow: number } | null
@@ -389,8 +406,12 @@ async function push() {
   const gone = Object.keys(s.items).filter((k) => !local.has(k) && !['g', 'm', 's'].includes(k))
   // защита: если вдруг «пропало» много сразу (например, папку не видно), ничего не удаляем на сервере
   if (gone.length > 20 && gone.length > Object.keys(s.items).length / 3) throw new Error(`Не видно ${gone.length} файлов — удаление на сервере остановлено. Проверьте папку данных.`)
+  // сначала мелкое: чаты и фото дойдут, даже если большое видео застрянет в пути
+  const size = (k: string, p: string) => Number(sigOf(k, p).split(':')[1]) || 0
+  todo.sort((a, b) => size(...a) - size(...b))
   report({ phase: 'push', done: 0, total: todo.length + gone.length })
   let n = 0
+  let stuck = 0
   for (const [key, path] of todo) {
     const sig = sigOf(key, path)
     let data: Buffer
@@ -404,9 +425,17 @@ async function push() {
       continue
     }
     const e = s.items[key]
-    const r = await raw('PUT', `/api/sync/blob/${idOf(key)}?base=${e?.ver ?? 0}`, data)
-    if (r.status === 409) continue // изменили на другом компьютере: заберём при следующей загрузке и сольём
-    if (!r.ok) throw await fail(r)
+    let r: Response
+    try {
+      r = await raw('PUT', `/api/sync/blob/${idOf(key)}?base=${e?.ver ?? 0}`, data)
+      if (r.status === 409) continue // изменили на другом компьютере: заберём при следующей загрузке и сольём
+      if (!r.ok) throw await fail(r)
+    } catch (err) {
+      // этот файл не прошёл и после повторов — отправим в следующий раз, а пока остальные
+      if (!(err instanceof Flaky)) throw err
+      stuck++
+      continue
+    }
     s.items[key] = { id: idOf(key), ver: (await r.json()).ver, sig }
     if (key === 'g' || key === 'm' || key === 's') s.base[key] = JSON.parse(content(key, path).toString('utf-8'))
     if (++n % 5 === 0) {
@@ -422,6 +451,7 @@ async function push() {
     report({ done: ++n })
   }
   save()
+  if (stuck) throw new Flaky(`Не отправлено ${stuck} ${stuck === 1 ? 'файл' : stuck < 5 ? 'файла' : 'файлов'}: сбой связи с сервером. Повторю через минуту — остальное уже на сервере.`)
 }
 
 /** Ждём, пока владелец вернёт доступ (друг сбросил пароль новым приглашением). */

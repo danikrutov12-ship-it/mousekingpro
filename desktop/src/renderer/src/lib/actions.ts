@@ -48,6 +48,16 @@ export async function init() {
   api.run.onEvent(onRunEvent)
   api.onNav((to) => openChat(to.projectId, to.chatId))
   api.onSettings((s) => set({ settings: s }))
+  // пришло с другого компьютера: обновить списки и открытый чат, если в нём сейчас ничего не идёт
+  api.sync.onChanged(async (w) => {
+    if (w.chats) refreshRecents()
+    if (w.projects || w.chats) refreshProjects()
+    const cur = get().current
+    if (w.chats && cur && !cur.isNew && !get().runs[cur.chat.id]) {
+      const chat = await api.chats.load(cur.projectId, cur.chat.id)
+      if (chat && get().current?.chat.id === chat.id && !get().runs[chat.id]) set({ current: { ...cur, chat } })
+    }
+  })
   api.update.onState((u) => set({ update: u }))
   api.update.state().then((u) => set({ update: u }))
   refreshMemories()

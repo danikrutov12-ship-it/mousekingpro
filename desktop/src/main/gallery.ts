@@ -8,7 +8,8 @@ import * as store from './store'
 import * as vault from './vault'
 
 const FILE = join(APP_DIR, 'gallery.json')
-let cache: { imported: boolean; deduped?: boolean; videos?: boolean; items: GalleryItem[] } | null = null
+export interface GalleryDoc { imported: boolean; deduped?: boolean; videos?: boolean; items: GalleryItem[] }
+let cache: GalleryDoc | null = null
 
 export const hashOf = (path: string) => createHash('sha256').update(vault.read(path)).digest('hex')
 
@@ -37,6 +38,13 @@ export function add(item: Omit<GalleryItem, 'id' | 'created'> & { created?: numb
   load().items.push(full)
   persist()
   return full
+}
+
+/** Для синхронизации: весь реестр как есть и замена его целиком. */
+export const snapshot = (): GalleryDoc => JSON.parse(JSON.stringify(load()))
+export function replace(doc: GalleryDoc) {
+  cache = doc
+  persist()
 }
 
 export const byPath = (path: string) => {

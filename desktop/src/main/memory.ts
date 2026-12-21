@@ -17,6 +17,9 @@ function save(items: MemoryItem[]) {
   vault.write(FILE, JSON.stringify(items, null, 2))
 }
 
+/** Для синхронизации. */
+export const replace = (items: MemoryItem[]) => save(items)
+
 export function add(text: string, projectId?: string): MemoryItem {
   const item: MemoryItem = { id: randomBytes(4).toString('hex'), text: text.trim().slice(0, 500), created: Date.now() / 1000, projectId }
   save([...list(), item])

@@ -6,15 +6,18 @@ import { promisify } from 'node:util'
 import type { AccountUser, Friend, FriendPatch, FriendUsage, Settings } from '@shared/types'
 import { loadSettings, saveSettings } from './config'
 import * as secrets from './secrets'
+import { lockPriv, unlockPriv } from './synckeys'
 
 const kdf = promisify(pbkdf2)
 const OWN = 'app:own-venice' // свой ключ Venice на время работы через аккаунт
 
-/** Сам пароль на сервер не уходит — только производное от него. Отдельная ветка HKDF оставлена под шифрование данных. */
-export async function authKey(login: string, password: string): Promise<string> {
+/** Сам пароль на сервер не уходит. Из него две независимые части: auth — для входа (её видит сервер),
+ *  enc — запирает ключи синхронизации (остаётся в программе). */
+export async function derive(login: string, password: string): Promise<{ auth: string; enc: Buffer }> {
   const master = await kdf(password.normalize('NFKC'), `mouse-king-pro:${login.trim().toLowerCase()}`, 600_000, 32, 'sha256')
-  return Buffer.from(hkdfSync('sha256', master, '', 'auth', 32)).toString('hex')
+  return { auth: Buffer.from(hkdfSync('sha256', master, '', 'auth', 32)).toString('hex'), enc: Buffer.from(hkdfSync('sha256', master, '', 'enc', 32)) }
 }
+export const authKey = async (login: string, password: string) => (await derive(login, password)).auth
 
 export function cleanServer(text: string): string {
   let t = text.trim().replace(/\/+$/, '')
@@ -43,7 +46,7 @@ export function parseInvite(text: string): { server: string; login: string; code
   }
 }
 
-async function call<T>(server: string, method: string, path: string, body?: unknown, token?: string): Promise<T> {
+export async function call<T>(server: string, method: string, path: string, body?: unknown, token?: string): Promise<T> {
   let r: Response
   try {
     r = await fetch(server + path, {
@@ -58,7 +61,7 @@ async function call<T>(server: string, method: string, path: string, body?: unkn
   return data as T
 }
 
-const mine = <T>(method: string, path: string, body?: unknown) => {
+export const mine = <T>(method: string, path: string, body?: unknown) => {
   const s = loadSettings()
   if (!s.account) throw new Error('Вы не вошли в аккаунт')
   return call<T>(s.account.server, method, path, body, s.api_key)
@@ -122,7 +125,12 @@ export async function verify(password: string) {
 export async function password(old: string, next: string) {
   checkPassword(next)
   const l = loadSettings().account?.login || ''
-  await mine('POST', '/api/password', { auth: await authKey(l, old), next: await authKey(l, next) })
+  const [a, b] = await Promise.all([derive(l, old), derive(l, next)])
+  await mine('POST', '/api/verify', { auth: a.auth })
+  // ключи синхронизации заперты паролем — перезапираем новым вместе со сменой пароля
+  const st = await mine<{ keys: { priv: string | null } | null }>('GET', '/api/sync/state')
+  const priv = st.keys?.priv ? lockPriv(b.enc, unlockPriv(a.enc, st.keys.priv)) : undefined
+  await mine('POST', '/api/password', { auth: a.auth, next: b.auth, ...(priv ? { priv } : {}) })
 }
 
 // ---------------------------------------------------------------- для владельца сервера

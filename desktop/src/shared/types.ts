@@ -25,7 +25,22 @@ export interface AccountUser {
   id: number; login: string; name: string; admin: boolean
   limit_day: number; limit_month: number; spent: { day: number; month: number }
 }
+/** Синхронизация на этом компьютере. */
+export interface SyncStatus {
+  on: boolean
+  waiting?: boolean        // ключ у владельца: ждём, пока он вернёт доступ
+  otherAccount?: boolean   // включали под другим аккаунтом
+  phase?: 'pull' | 'push' | 'idle'
+  done?: number
+  total?: number
+  last?: number
+  error?: string
+  used?: number
+  limit?: number
+  skipped?: string[]       // больше 95 МБ — не синхронизируются
+}
 export interface Friend extends AccountUser {
+  sync: { used: number; limit: number; on: boolean; waiting: boolean }
   blocked: boolean; joined: boolean; invited: boolean; requests: number
   devices: { id: number; device: string; created: number; last: number }[]
 }
@@ -33,7 +48,7 @@ export interface FriendUsage {
   last: { ts: number; kind: string; model: string; cost: number; approx: number; tokens_in: number | null; tokens_out: number | null; status: number }[]
   models: { kind: string; model: string; n: number; cost: number }[]
 }
-export interface FriendPatch { limit_day?: number; limit_month?: number; blocked?: boolean; name?: string }
+export interface FriendPatch { limit_day?: number; limit_month?: number; blocked?: boolean; name?: string; storage?: number }
 
 /** Код-пароль программы. wait — сколько секунд ждать после неверных попыток. */
 export interface LockState { enabled: boolean; locked: boolean; length: number; idleMin: number; wait: number; dark: boolean; account: boolean; vault: boolean; busy: VaultProgress | null }
@@ -370,6 +385,19 @@ export interface Api {
     signout(id: number): Promise<void>
     remove(id: number): Promise<void>
     usage(id: number): Promise<FriendUsage>
+    /** вернуть другу доступ к синхронизированным данным после нового приглашения */
+    restore(id: number): Promise<void>
+    server(): Promise<{ free: number; total: number }>
+  }
+  sync: {
+    status(): Promise<SyncStatus>
+    /** есть ли на сервере данные этого аккаунта */
+    serverHas(): Promise<boolean>
+    enable(password: string): Promise<SyncStatus>
+    disable(forget: boolean): Promise<void>
+    now(): Promise<void>
+    onStatus(cb: (s: SyncStatus) => void): () => void
+    onChanged(cb: (what: { chats: boolean; gallery: boolean; projects: boolean }) => void): () => void
   }
   vault: {
     state(): Promise<VaultState>

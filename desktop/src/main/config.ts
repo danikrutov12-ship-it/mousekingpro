@@ -74,6 +74,10 @@ function hide(data: Record<string, any>): Record<string, any> {
 }
 
 /** После ввода кода личное становится доступно. */
+/** Для синхронизации: личные поля настроек (промпты, инструкции, наборы…). */
+export const privateFields = (): Record<string, any> => Object.fromEntries(PRIVATE.map((k) => [k, (loadSettings() as any)[k]]))
+export const PRIVATE_FIELDS: readonly string[] = PRIVATE
+
 export const reloadSettings = () => {
   cache = null
   return loadSettings()

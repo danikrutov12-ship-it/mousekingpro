@@ -41,9 +41,9 @@ export const pinLength = () => load()?.length
 
 // ---------------------------------------------------------------- формат файла
 
-const fileKey = (salt: Buffer) => {
-  if (!key) throw new VaultError('Данные зашифрованы: сначала введите код')
-  return Buffer.from(hkdfSync('sha256', key, salt, 'mkp-file', 32))
+const fileKey = (salt: Buffer, master = key) => {
+  if (!master) throw new VaultError('Данные зашифрованы: сначала введите код')
+  return Buffer.from(hkdfSync('sha256', master, salt, 'mkp-file', 32))
 }
 const nonce = (i: number, last: boolean) => {
   const n = Buffer.alloc(12)
@@ -69,12 +69,13 @@ function ungcm(k: Buffer, n: Buffer, aad: Buffer, data: Buffer): Buffer {
   }
 }
 
-export function encrypt(data: Uint8Array): Buffer {
+/** master — другой ключ того же формата (синхронизация шифрует своим). */
+export function encrypt(data: Uint8Array, master?: Buffer): Buffer {
   const head = Buffer.alloc(HEAD)
   MAGIC.copy(head)
   head[8] = 1
   randomBytes(16).copy(head, 12)
-  const k = fileKey(head.subarray(12, 28))
+  const k = fileKey(head.subarray(12, 28), master ?? key)
   const n = Math.max(1, Math.ceil(data.length / CHUNK))
   const out: Buffer[] = [head]
   for (let i = 0; i < n; i++) out.push(gcm(k, nonce(i, i === n - 1), head, data.subarray(i * CHUNK, (i + 1) * CHUNK)))
@@ -83,9 +84,9 @@ export function encrypt(data: Uint8Array): Buffer {
 
 const chunks = (total: number) => Math.ceil((total - HEAD) / (CHUNK + TAG))
 
-export function decrypt(b: Buffer): Buffer {
+export function decrypt(b: Buffer, master?: Buffer): Buffer {
   const head = b.subarray(0, HEAD)
-  const k = fileKey(head.subarray(12, 28))
+  const k = fileKey(head.subarray(12, 28), master ?? key)
   const n = chunks(b.length)
   const out: Buffer[] = []
   for (let i = 0; i < n; i++) out.push(ungcm(k, nonce(i, i === n - 1), head, b.subarray(HEAD + i * (CHUNK + TAG), HEAD + (i + 1) * (CHUNK + TAG))))
@@ -103,7 +104,7 @@ export const setRoot = (dir: string) => {
 }
 const under = (dir: string, p: string) => p.startsWith(dir + sep)
 const APP_DIRS = ['projects', 'masks', 'tts', 'browser', 'backups'].map((d) => join(APP_DIR, d))
-const APP_FILES = ['gallery.json', 'memory.json', 'comfy-sync.json', 'vault-names.json'].map((f) => join(APP_DIR, f))
+const APP_FILES = ['gallery.json', 'memory.json', 'comfy-sync.json', 'vault-names.json', 'sync.json'].map((f) => join(APP_DIR, f))
 
 export const isAppData = (p: string) => APP_FILES.includes(p) || APP_DIRS.some((d) => under(d, p))
 /** Фото и видео в generated/ (с подпапками) и прямо в uploads/; распакованные архивы не трогаем — там может быть код. */
@@ -168,7 +169,12 @@ export function readJson<T>(path: string): T | null {
   }
 }
 
+/** Кто-то записал файл (синхронизация узнаёт о новом без лишних проверок диска). */
+let onWrite: (path: string) => void = () => {}
+export const watchWrites = (fn: (path: string) => void) => (onWrite = fn)
+
 export function write(path: string, data: Uint8Array | string) {
+  onWrite(path)
   let b = typeof data === 'string' ? Buffer.from(data, 'utf-8') : Buffer.from(data.buffer, data.byteOffset, data.byteLength)
   if (enabled() && covers(path) && !isSealed(b)) b = encrypt(b)
   if (!isAppData(resolve(path))) return writeFileSync(path, b)

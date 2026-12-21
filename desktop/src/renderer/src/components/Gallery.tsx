@@ -41,8 +41,10 @@ function useGallery() {
     window.addEventListener('gallery', on)
     reloadGallery()
     const off = api.comfy.onSync((s) => s.changed && reloadGallery())
+    const off2 = api.sync.onChanged((w) => w.gallery && reloadGallery())
     return () => {
       off()
+      off2()
       window.removeEventListener('gallery', on)
     }
   }, [])

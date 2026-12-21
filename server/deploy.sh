@@ -46,7 +46,7 @@ https://$site {
 	}
 	header Strict-Transport-Security max-age=31536000
 	request_body {
-		max_size 80MB
+		max_size 100MB
 	}
 	reverse_proxy 127.0.0.1:8787
 }

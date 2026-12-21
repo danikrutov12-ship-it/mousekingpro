@@ -2,7 +2,8 @@
 // поэтому ключ Venice есть только здесь. Тексты запросов, ответы и картинки НЕ записываются —
 // только время, вид запроса, модель, число токенов и стоимость.
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto'
-import { mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -45,8 +46,17 @@ export function openDb(file) {
       kind TEXT NOT NULL, model TEXT NOT NULL, cost REAL NOT NULL, approx INTEGER NOT NULL DEFAULT 0,
       tokens_in INTEGER, tokens_out INTEGER, status INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS usage_user ON usage(user_id, ts);
+    CREATE TABLE IF NOT EXISTS keys (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      pub TEXT, priv TEXT, k_user TEXT, k_escrow TEXT, k_restore TEXT, updated INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS items (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, id TEXT NOT NULL, ver INTEGER NOT NULL, seq INTEGER NOT NULL,
+      size INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL, PRIMARY KEY (user_id, id));
+    CREATE INDEX IF NOT EXISTS items_seq ON items(user_id, seq);
     CREATE TABLE IF NOT EXISTS videos (queue_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, ts INTEGER NOT NULL);
   `)
+  // место для синхронизации, ГБ (столбец появился в 2.5)
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = 'storage'").get()) db.exec('ALTER TABLE users ADD COLUMN storage REAL NOT NULL DEFAULT 20')
   return db
 }
 
@@ -85,7 +95,8 @@ const ROUTES = {
   'POST /audio/speech': 'speech', 'POST /audio/transcriptions': 'transcribe', 'GET /models': 'models',
 }
 
-export function createApp({ db, veniceKey, veniceBase = 'https://api.venice.ai/api/v1', trustProxy = true, log = console.log }) {
+export function createApp({ db, veniceKey, veniceBase = 'https://api.venice.ai/api/v1', trustProxy = true, log = console.log, dataDir = process.env.MKP_DATA || '/var/lib/mkp' }) {
+  const BLOBS = join(dataDir, 'blobs')
   const pending = new Map() // кто сколько ещё не досчитал: защита от превышения лимита параллельными запросами
   const running = new Map()
   let buffered = 0
@@ -368,6 +379,8 @@ export function createApp({ db, veniceKey, veniceBase = 'https://api.venice.ai/a
       }
       await setPassword(u.id, b.auth)
       db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id)
+      // новый пароль — прежние ключи им не открыть; остаётся только копия у владельца (k_escrow)
+      db.prepare('UPDATE keys SET pub = NULL, priv = NULL, k_user = NULL, k_restore = NULL, updated = ? WHERE user_id = ?').run(now(), u.id)
       return session(u.id, b.device)
     },
     'GET /api/me': (_req, _b, u) => me(u),
@@ -385,6 +398,8 @@ export function createApp({ db, veniceKey, veniceBase = 'https://api.venice.ai/a
     'POST /api/password': async (req, b, u) => {
       await api['POST /api/verify'](req, b, u)
       await setPassword(u.id, b.next)
+      // закрытый ключ, перезапертый новым паролем, — вместе со сменой пароля
+      if (b.priv !== undefined) db.prepare('UPDATE keys SET priv = ?, updated = ? WHERE user_id = ?').run(wrapped(b.priv), now(), u.id)
       db.prepare('DELETE FROM sessions WHERE user_id = ? AND id <> ?').run(u.id, u.sid)
       return { ok: true }
     },
@@ -392,12 +407,33 @@ export function createApp({ db, veniceKey, veniceBase = 'https://api.venice.ai/a
       ...me(u), blocked: !!u.blocked, joined: !!u.hash, invited: !!u.invite && u.invite_exp > now(),
       requests: db.prepare('SELECT COUNT(*) AS n FROM usage WHERE user_id = ? AND ts >= ?').get(u.id, monthStart()).n,
       devices: db.prepare('SELECT id, device, created, last FROM sessions WHERE user_id = ? ORDER BY last DESC').all(u.id),
+      sync: syncInfo(u),
     })),
+    'GET /api/admin/server': () => {
+      mkdirSync(BLOBS, { recursive: true })
+      const fs = statfsSync(BLOBS)
+      return { free: fs.bavail * fs.bsize, total: fs.blocks * fs.bsize }
+    },
     'POST /api/admin/users': (_req, b) => createUser(db, { login: b.login, name: b.name || '', limit_day: b.limit_day || 0, limit_month: b.limit_month || 0 }),
   }
 
   const adminUser = {
+    'GET escrow': (_u, _b, id) => {
+      const k = db.prepare('SELECT pub, k_escrow FROM keys WHERE user_id = ?').get(id)
+      if (!k?.k_escrow) throw new HttpError(404, 'У этого человека нет копии ключа: синхронизацию он не включал')
+      if (!k.pub) throw new HttpError(409, 'Пусть он сначала войдёт по новому приглашению и откроет «Синхронизацию»')
+      return k
+    },
+    'POST restore': (_u, b, id) => {
+      db.prepare('UPDATE keys SET k_restore = ?, updated = ? WHERE user_id = ?').run(wrapped(b.k_restore), now(), id)
+      return { ok: true }
+    },
     'PATCH': (u, b, id) => {
+      if ('storage' in b) {
+        const gb = Number(b.storage)
+        if (!Number.isFinite(gb) || gb < 0 || gb > 10_000) throw new HttpError(400, 'Место — число гигабайт от 0')
+        db.prepare('UPDATE users SET storage = ? WHERE id = ?').run(gb, id)
+      }
       if (b.blocked && id === u.id) throw new HttpError(400, 'Себя отключить нельзя')
       for (const k of ['limit_day', 'limit_month']) if (k in b) db.prepare(`UPDATE users SET ${k} = ? WHERE id = ?`).run(money(b[k]), id)
       if ('name' in b) db.prepare('UPDATE users SET name = ? WHERE id = ?').run(String(b.name).trim().slice(0, 60), id)
@@ -407,6 +443,7 @@ export function createApp({ db, veniceKey, veniceBase = 'https://api.venice.ai/a
     'DELETE': (u, _b, id) => {
       if (id === u.id) throw new HttpError(400, 'Себя удалить нельзя')
       db.prepare('DELETE FROM users WHERE id = ?').run(id)
+      rmSync(join(BLOBS, String(id)), { recursive: true, force: true })
       return { ok: true }
     },
     'POST invite': (_u, _b, id) => ({ login: db.prepare('SELECT login FROM users WHERE id = ?').get(id).login, invite: newInvite(db, id) }),
@@ -420,11 +457,108 @@ export function createApp({ db, veniceKey, veniceBase = 'https://api.venice.ai/a
     }),
   }
 
+  // ------------------------------------------------------------ синхронизация: сервер хранит только зашифрованное
+
+  const GB = 1024 ** 3
+  const BLOB_MAX = 95 * 1024 * 1024
+  const usedOf = (id) => db.prepare('SELECT COALESCE(SUM(size), 0) AS s FROM items WHERE user_id = ? AND deleted = 0').get(id).s
+  const syncInfo = (u) => {
+    const k = db.prepare('SELECT pub, k_user, k_escrow FROM keys WHERE user_id = ?').get(u.id)
+    return { used: usedOf(u.id), limit: u.storage * GB, on: !!k?.k_user || !!k?.k_escrow, waiting: !!k?.k_escrow && !!k?.pub && !k?.k_user }
+  }
+  /** Ключи — запертые программой строки; сервер их не открывает, только проверяет вид. */
+  const wrapped = (v) => {
+    if (v === null) return null
+    if (typeof v !== 'string' || v.length > 4096 || !/^[A-Za-z0-9+/=_.:-]+$/.test(v)) throw new HttpError(400, 'Неверный ключ')
+    return v
+  }
+  const itemId = (v) => {
+    if (!/^[0-9a-f]{32}$/.test(v || '')) throw new HttpError(400, 'Неверный id')
+    return v
+  }
+  const blobPath = (u, id) => join(BLOBS, String(u.id), id)
+  const nextSeq = (u) => db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM items WHERE user_id = ?').get(u.id).n
+  const escrowPub = (u) => (u.admin ? null : db.prepare('SELECT k.pub FROM users x JOIN keys k ON k.user_id = x.id WHERE x.admin = 1 AND x.blocked = 0 AND k.pub IS NOT NULL ORDER BY x.id LIMIT 1').get()?.pub || null)
+
+  Object.assign(api, {
+    'GET /api/sync/state': (_req, _b, u) => ({
+      keys: db.prepare('SELECT pub, priv, k_user, k_restore, k_escrow IS NOT NULL AS escrow FROM keys WHERE user_id = ?').get(u.id) || null,
+      escrow_pub: escrowPub(u), ...syncInfo(u),
+    }),
+    'PUT /api/sync/keys': (_req, b, u) => {
+      const cur = db.prepare('SELECT * FROM keys WHERE user_id = ?').get(u.id) || {}
+      const next = { ...cur }
+      for (const f of ['pub', 'priv', 'k_user', 'k_escrow', 'k_restore']) if (f in b) next[f] = wrapped(b[f])
+      db.prepare('INSERT OR REPLACE INTO keys (user_id, pub, priv, k_user, k_escrow, k_restore, updated) VALUES (?,?,?,?,?,?,?)')
+        .run(u.id, next.pub ?? null, next.priv ?? null, next.k_user ?? null, next.k_escrow ?? null, next.k_restore ?? null, now())
+      return { ok: true }
+    },
+    'GET /api/sync/changes': (req, _b, u) => {
+      const since = Math.max(0, Number(new URL(req.url, 'http://x').searchParams.get('since')) || 0)
+      const items = db.prepare('SELECT id, ver, seq, size, deleted FROM items WHERE user_id = ? AND seq > ? ORDER BY seq LIMIT 2000').all(u.id, since)
+      return { items, more: items.length === 2000 }
+    },
+    /** Выключить синхронизацию насовсем: всё зашифрованное и ключи стираются. */
+    'POST /api/sync/forget': (_req, _b, u) => {
+      db.prepare('DELETE FROM items WHERE user_id = ?').run(u.id)
+      db.prepare('DELETE FROM keys WHERE user_id = ?').run(u.id)
+      rmSync(join(BLOBS, String(u.id)), { recursive: true, force: true })
+      return { ok: true }
+    },
+  })
+
+  async function blob(req, res, u, id, url) {
+    const cur = db.prepare('SELECT * FROM items WHERE user_id = ? AND id = ?').get(u.id, id)
+    if (req.method === 'GET') {
+      if (!cur || cur.deleted) throw new HttpError(404, 'Нет такого файла')
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': cur.size, 'X-Ver': cur.ver, 'Cache-Control': 'no-store' })
+      return pipeline(createReadStream(blobPath(u, id)), res)
+    }
+    const base = Number(url.searchParams.get('base'))
+    const conflict = () => json(res, 409, { error: 'Файл изменили на другом компьютере', ver: cur?.ver ?? 0 })
+    if ((cur?.ver ?? 0) !== base) return conflict()
+    if (req.method === 'DELETE') {
+      db.prepare('UPDATE items SET ver = ver + 1, seq = ?, size = 0, deleted = 1, updated = ? WHERE user_id = ? AND id = ?').run(nextSeq(u), now(), u.id, id)
+      rmSync(blobPath(u, id), { force: true })
+      return json(res, 200, { ver: base + 1 })
+    }
+    if (req.method !== 'PUT') throw new HttpError(404, 'Не найдено')
+    const len = Number(req.headers['content-length'])
+    if (!Number.isInteger(len) || len < 0) throw new HttpError(411, 'Нужен размер файла')
+    if (len > BLOB_MAX) throw new HttpError(413, 'Файл больше 95 МБ — такие не синхронизируются')
+    if (usedOf(u.id) - (cur && !cur.deleted ? cur.size : 0) + len > u.storage * GB) throw new HttpError(507, 'Место для синхронизации закончилось')
+    mkdirSync(join(BLOBS, String(u.id)), { recursive: true, mode: 0o700 })
+    const fs = statfsSync(BLOBS)
+    if (fs.bavail * fs.bsize < len + GB) throw new HttpError(507, 'На сервере заканчивается место. Сообщите владельцу.')
+    const tmp = blobPath(u, id) + '.' + token(6)
+    try {
+      let got = 0
+      await pipeline(req, async function* (src) {
+        for await (const c of src) {
+          got += c.length
+          if (got > len) throw new HttpError(400, 'Размер не совпал')
+          yield c
+        }
+      }, createWriteStream(tmp, { mode: 0o600 }))
+      if (got !== len) throw new HttpError(400, 'Файл пришёл не целиком')
+      // пока файл шёл, его мог обновить другой компьютер
+      const now2 = db.prepare('SELECT ver FROM items WHERE user_id = ? AND id = ?').get(u.id, id)
+      if ((now2?.ver ?? 0) !== base) return conflict()
+      renameSync(tmp, blobPath(u, id))
+      db.prepare('INSERT OR REPLACE INTO items (user_id, id, ver, seq, size, deleted, updated) VALUES (?,?,?,?,?,0,?)').run(u.id, id, base + 1, nextSeq(u), len, now())
+      return json(res, 200, { ver: base + 1 })
+    } finally {
+      rmSync(tmp, { force: true })
+    }
+  }
+
   const OPEN = new Set(['GET /api/health', 'POST /api/login', 'POST /api/join'])
 
   async function handle(req, res) {
     const url = new URL(req.url, 'http://x')
     if (url.pathname.startsWith('/v1/')) return proxy(req, res, auth(req), url.pathname.slice(3), url.searchParams)
+    const b = /^\/api\/sync\/blob\/([^/]+)$/.exec(url.pathname)
+    if (b) return blob(req, res, auth(req), itemId(b[1]), url)
     const key = `${req.method} ${url.pathname}`
     const one = /^\/api\/admin\/users\/(\d+)(?:\/([a-z]+))?$/.exec(url.pathname)
     const fn = Object.hasOwn(api, key) ? api[key] : null
@@ -459,7 +593,7 @@ export function createApp({ db, veniceKey, veniceBase = 'https://api.venice.ai/a
       json(res, known ? e.status : 502, { error: known ? e.message : 'Нет связи с Venice, попробуйте ещё раз' }, { Connection: 'close' })
     })
   })
-  server.requestTimeout = 300_000
+  server.requestTimeout = 900_000 // большие фото при синхронизации
   server.headersTimeout = 20_000
   return server
 }

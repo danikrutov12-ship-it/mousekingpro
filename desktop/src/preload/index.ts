@@ -22,7 +22,21 @@ const api: Api = {
     login: call('account:login'), join: call('account:join'), invite: call('account:invite'), logout: call('account:logout'), me: call('account:me'),
     password: call('account:password'), friends: call('account:friends'), create: call('account:create'), reinvite: call('account:reinvite'),
     update: call('account:update'), signout: call('account:signout'), remove: call('account:remove'), usage: call('account:usage'),
+    restore: call('account:restore'), server: call('account:server'),
   } as Api['account'],
+  sync: {
+    status: call('sync:status'), serverHas: call('sync:serverHas'), enable: call('sync:enable'), disable: call('sync:disable'), now: call('sync:now'),
+    onStatus: (cb: (s: any) => void) => {
+      const fn = (_: unknown, s: any) => cb(s)
+      ipcRenderer.on('sync:status', fn)
+      return () => ipcRenderer.removeListener('sync:status', fn)
+    },
+    onChanged: (cb: (w: any) => void) => {
+      const fn = (_: unknown, w: any) => cb(w)
+      ipcRenderer.on('sync:changed', fn)
+      return () => ipcRenderer.removeListener('sync:changed', fn)
+    },
+  } as Api['sync'],
   vault: {
     state: call('vault:state'), prepare: call('vault:prepare'), enable: call('vault:enable'), disable: call('vault:disable'),
     newCode: call('vault:newCode'), check: call('vault:check'), removeOld: call('vault:removeOld'),

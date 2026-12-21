@@ -39,6 +39,7 @@ import * as tree from './tree'
 import * as loras from './loras'
 import * as account from './account'
 import * as lock from './lock'
+import * as sync from './sync'
 import * as migrate from './migrate'
 import * as vault from './vault'
 import { mediaPathOf } from '@shared/media'
@@ -650,10 +651,11 @@ function handlers() {
     lock.rehash(pin)
     void convert(() => migrate.run(progress))
   })
-  h('vault:disable', (_e, pin: string) => {
+  h('vault:disable', async (_e, pin: string) => {
     const r = lock.confirm(pin)
     if (!r.ok) throw new Error(r.error)
     quiet()
+    await sync.disable(false) // ключ синхронизации без шифрования лежал бы открытым
     const extra = gallery.list().map((i) => i.path)
     void convert(async () => {
       await migrate.disable(extra, progress)
@@ -689,7 +691,10 @@ function handlers() {
     const i = account.parseInvite(text)
     return i && { server: i.server, login: i.login }
   })
-  h('account:logout', () => account.logout())
+  h('account:logout', () => {
+    sync.stop()
+    return account.logout()
+  })
   h('account:me', () => account.me())
   h('account:password', (_e, old: string, next: string) => account.password(old, next))
   h('account:friends', () => account.friends())
@@ -699,6 +704,13 @@ function handlers() {
   h('account:signout', (_e, id: number) => account.signout(id))
   h('account:remove', (_e, id: number) => account.remove(id))
   h('account:usage', (_e, id: number) => account.usage(id))
+  h('account:restore', (_e, id: number) => sync.restore(id))
+  h('account:server', () => account.mine('GET', '/api/admin/server'))
+  h('sync:status', () => sync.getStatus())
+  h('sync:serverHas', () => sync.serverHas().catch(() => false))
+  h('sync:enable', (_e, password: string) => sync.enable(String(password || '')))
+  h('sync:disable', (_e, forget: boolean) => sync.disable(!!forget))
+  h('sync:now', () => sync.now())
 
   h('folder:get', () => store.expand(store.defaultProject().folder))
   h('folder:pick', async () => {
@@ -1681,6 +1693,11 @@ function services(): boolean {
       if (vault.takeLoose()) for (const p of vault.walk(vault.HIDDEN)) if (!/^(generated|uploads)[\\/]/.test(vault.shown('', p))) gallery.ensure(p)
     }).catch((e) => console.log('шифрование:', e.message))
   }
+  sync.start({
+    busy: (cid) => active.has(cid),
+    changed: (what) => win && !win.isDestroyed() && win.webContents.send('sync:changed', what),
+    status: (s) => win && !win.isDestroyed() && win.webContents.send('sync:status', s),
+  })
   if (secrets.get('app:telegram')) startTelegram()
   scheduler.start(() => loadSettings().schedules || [], runSchedule)
   return true

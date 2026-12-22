@@ -51,7 +51,9 @@ beforeAll(async () => {
   ff.pair()
   chrome = launch()
   await until(() => ff.connected(), 40_000)
-}, 60_000)
+  // стартовая страница могла ещё не открыться (Firefox на медленной машине сначала показывает about:blank)
+  await until(async () => (await ff.tabs()).includes('Проба'), 30_000)
+}, 90_000)
 afterAll(async () => {
   chrome?.kill(FIREFOX ? 'SIGINT' : 'SIGTERM')
   ff.stop()
